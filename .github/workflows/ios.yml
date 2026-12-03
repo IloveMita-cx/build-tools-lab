@@ -1,4 +1,4 @@
-name: allinone
+﻿name: allinone
 
 on:
   push:
@@ -7,16 +7,35 @@ on:
 
 jobs:
   build:
-    runs-on: macos-14
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
       - name: Toolchain
         run: |
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-path
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld zip unzip xz-utils
+          clang --version
           df -h /
+
+      - name: Download iOS SDK
+        run: |
+          set -euo pipefail
+          mkdir -p sdk
+          for v in 15.6 16.4 14.5; do
+            url="https://github.com/theos/sdks/raw/master/iPhoneOS${v}.sdk.tar.xz"
+            if curl -fL --retry 2 -o sdk/iPhoneOS.sdk.tar.xz "$url"; then
+              echo "got SDK $v"
+              break
+            fi
+          done
+          test -s sdk/iPhoneOS.sdk.tar.xz
+          tar -xJf sdk/iPhoneOS.sdk.tar.xz -C sdk
+          ls sdk
+          SDK=$(ls -d sdk/iPhoneOS*.sdk | head -1)
+          echo "SDK=$SDK" >> $GITHUB_ENV
+          ls "$SDK/usr/lib" | head -5
 
       - name: Download base ipa
         run: |
@@ -35,6 +54,7 @@ jobs:
           mkdir -p vendor/python
           tar -xzf vendor/python.tar.gz -C vendor/python
           ls vendor/python
+          ls vendor/python/Python.xcframework | head
 
       - name: protobuf (pure python)
         run: |
@@ -47,13 +67,17 @@ jobs:
       - name: Compile libofhost.dylib
         run: |
           set -euo pipefail
-          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           PYROOT=$(ls -d vendor/python/Python.xcframework/ios-arm64* | grep -v simulator | head -1)
           echo "PYROOT=$PYROOT"
           mkdir -p out
-          xcrun --sdk iphoneos clang -target arm64-apple-ios15.6 -isysroot "$SDK" -fobjc-arc -O2 -dynamiclib -F "$PYROOT" -framework Python -framework Foundation -framework AVFoundation -install_name "@rpath/libofhost.dylib" app/ServerInjection.m -o out/libofhost.dylib
+          clang -target arm64-apple-ios15.6 -isysroot "$SDK" \
+            -fobjc-arc -O2 -dynamiclib \
+            -F "$PYROOT" -framework Python \
+            -framework Foundation -framework AVFoundation \
+            -install_name "@rpath/libofhost.dylib" \
+            app/ServerInjection.m -o out/libofhost.dylib
+          file out/libofhost.dylib || true
           ls -lh out/libofhost.dylib
-          otool -L out/libofhost.dylib | head -8
 
       - name: Inject into game
         run: |
@@ -62,7 +86,7 @@ jobs:
           mkdir build
           unzip -q base.ipa -d build
           APP=$(ls -d build/Payload/*.app | head -1)
-          BIN="$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          BIN="$APP/$(python3 -c "import plistlib,sys;print(plistlib.load(open(sys.argv[1],'rb'))['CFBundleExecutable'])" "$APP/Info.plist")"
           echo "app=$APP"
           echo "bin=$BIN"
           PYROOT=$(ls -d vendor/python/Python.xcframework/ios-arm64* | grep -v simulator | head -1)
@@ -77,7 +101,8 @@ jobs:
           python3 tools/patch_config.py "$APP/Data/Raw/Config.txt"
           python3 -m pip install --quiet lief
           python3 tools/inject_dylib.py "$BIN"
-          otool -L "$BIN" | grep -i ofhost
+          echo "--- load commands:"
+          python3 tools/list_libs.py "$BIN"
 
       - name: Package ipa
         run: |
@@ -93,3 +118,4 @@ jobs:
           path: OverField_cn_1.1.12_AllInOne.ipa
           if-no-files-found: error
           compression-level: 0
+
