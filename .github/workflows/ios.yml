@@ -1,0 +1,124 @@
+name: allinone
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+          df -h /
+
+      - name: Download base ipa (CN 1.1.12 decrypted)
+        run: |
+          set -euo pipefail
+          curl -L --fail --retry 3 -o base.ipa \
+            'https://dump1api.iosr.cn/api/apps/download-redirect?token=39aabd04d0287bd1be575d5ea162c975b67830b5e6b9503d5fdc276b0a19ef5a'
+          ls -lh base.ipa
+
+      - name: Download Python iOS framework
+        run: |
+          set -euo pipefail
+          mkdir -p vendor
+          ASSET=$(curl -sL https://api.github.com/repos/beeware/Python-Apple-support/releases \
+            | python3 -c "
+import json,sys
+best=None
+for rel in json.load(sys.stdin):
+    for a in rel.get('assets',[]):
+        n=a['name']
+        if 'iOS-support' in n and n.endswith('.tar.gz'):
+            best=a['browser_download_url']
+print(best or '')")
+          echo "asset=$ASSET"
+          test -n "$ASSET"
+          curl -L --fail --retry 3 -o vendor/python.tar.gz "$ASSET"
+          mkdir -p vendor/python
+          tar -xzf vendor/python.tar.gz -C vendor/python
+          ls vendor/python
+
+      - name: protobuf (pure python)
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet --target payload/site-packages protobuf==7.36.2
+          find payload/site-packages \( -name '*.so' -o -name '*.dylib' \) -delete || true
+          du -sh payload/site-packages
+
+      - name: Compile libofhost.dylib
+        run: |
+          set -euo pipefail
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          PYROOT=$(ls -d vendor/python/Python.xcframework/ios-arm64* | grep -v simulator | head -1)
+          echo "PYROOT=$PYROOT"
+          mkdir -p out
+          xcrun --sdk iphoneos clang \
+            -target arm64-apple-ios15.6 -isysroot "$SDK" \
+            -fobjc-arc -O2 -dynamiclib \
+            -F "$PYROOT" -framework Python \
+            -framework Foundation -framework AVFoundation \
+            -install_name "@rpath/libofhost.dylib" \
+            app/ServerInjection.m -o out/libofhost.dylib
+          ls -lh out/libofhost.dylib
+          otool -L out/libofhost.dylib | head -8
+
+      - name: Inject into game
+        run: |
+          set -euo pipefail
+          rm -rf build && mkdir build
+          unzip -q base.ipa -d build
+          APP=$(ls -d build/Payload/*.app | head -1)
+          BIN="$APP/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")"
+          echo "app=$APP"; echo "bin=$BIN"
+          PYROOT=$(ls -d vendor/python/Python.xcframework/ios-arm64* | grep -v simulator | head -1)
+          mkdir -p "$APP/Frameworks" "$APP/payload"
+          cp out/libofhost.dylib "$APP/Frameworks/"
+          rm -rf "$APP/Frameworks/Python.framework"
+          cp -R "$PYROOT/Python.framework" "$APP/Frameworks/"
+          cp payload/server.tar.gz "$APP/payload/"
+          rm -rf "$APP/payload/site-packages"
+          cp -R payload/site-packages "$APP/payload/"
+          # point the client at loopback so it talks to the in-process server
+          python3 - "$APP/Data/Raw/Config.txt" <<'PY'
+import sys
+p = sys.argv[1]
+t = open(p, encoding='utf-8').read()
+t = t.replace('UseLocalServer = FALSE', 'UseLocalServer = TRUE')
+import re
+t = re.sub(r'LocalServerIP\s*=\s*[0-9.]+', 'LocalServerIP = 127.0.0.1', t)
+t = re.sub(r'RemoteServerIP\s*=\s*[0-9.]+', 'RemoteServerIP = 127.0.0.1', t)
+open(p, 'w', encoding='utf-8').write(t)
+print(t)
+PY
+          python3 -m pip install --quiet lief
+          python3 - "$BIN" <<'PY'
+import sys, lief
+path = sys.argv[1]
+b = lief.MachO.parse(path)[0]
+b.add_library("@rpath/libofhost.dylib")
+b.write(path)
+print("LC_LOAD_DYLIB added")
+PY
+          otool -L "$BIN" | grep -i ofhost
+          echo "APP_PATH=$APP" >> $GITHUB_ENV
+
+      - name: Package ipa
+        run: |
+          set -euo pipefail
+          cd build && zip -qry ../OverField_cn_1.1.12_AllInOne.ipa Payload && cd ..
+          ls -lh OverField_cn_1.1.12_AllInOne.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: allinone-ipa
+          path: OverField_cn_1.1.12_AllInOne.ipa
+          if-no-files-found: error
+          compression-level: 0

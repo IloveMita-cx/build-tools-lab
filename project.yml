@@ -1,0 +1,42 @@
+name: OverFieldHost
+options:
+  bundleIdPrefix: com.local
+  deploymentTarget:
+    iOS: "15.6"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    ONLY_ACTIVE_ARCH: NO
+    ARCHS: arm64
+
+targets:
+  OverFieldHost:
+    type: application
+    platform: iOS
+    sources:
+      - path: app
+      - path: payload
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.local.overfieldhost
+        INFOPLIST_FILE: app/Info.plist
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGNING_ALLOWED: NO
+        ENABLE_BITCODE: NO
+        SWIFT_OBJC_BRIDGING_HEADER: app/Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - $(SRCROOT)/vendor/python/Python.xcframework/ios-arm64/Python.framework/Headers
+        FRAMEWORK_SEARCH_PATHS:
+          - $(SRCROOT)/vendor/python/Python.xcframework/ios-arm64
+          - $(SRCROOT)/vendor/python/Python.xcframework/ios-arm64_x86_64-simulator
+        OTHER_LDFLAGS:
+          - -framework
+          - Python
+          - -lc++
+    dependencies:
+      - framework: vendor/python/Python.xcframework
+        embed: true
