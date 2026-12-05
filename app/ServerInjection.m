@@ -6,7 +6,6 @@
 #import <UIKit/UIKit.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
-#include <mach-o/dyld-interposing.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -14,6 +13,10 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#define DYLD_INTERPOSE(_replacement, _replacee) \
+    __attribute__((used)) static struct { const void *replacement; const void *replacee; } \
+    _interpose_##_replacee __attribute__((section("__DATA,__interpose"))) = \
+    { (const void *)(unsigned long)&_replacement, (const void *)(unsigned long)&_replacee };
 typedef int (*py_init_t)(void);
 typedef int (*py_run_t)(const char *);
 typedef const char *(*py_ver_t)(void);
@@ -47,9 +50,10 @@ static BOOL HostRedirect(NSString *host) {
            [h containsString:@"neko"] || [h containsString:@"kfkj"];
 }
 
-static int (*orig_getaddrinfo)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
 static int my_getaddrinfo(const char *node, const char *service,
                           const struct addrinfo *hints, struct addrinfo **res) {
+    static int (*next_fn)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
+    if (!next_fn) next_fn = dlsym(RTLD_NEXT, "getaddrinfo");
     if (node) {
         NSString *h = [NSString stringWithUTF8String:node];
         if (HostRedirect(h)) {
@@ -68,21 +72,22 @@ static int my_getaddrinfo(const char *node, const char *service,
             return 0;
         }
     }
-    return orig_getaddrinfo(node, service, hints, res);
+    return next_fn(node, service, hints, res);
 }
 
-static int (*orig_connect)(int, const struct sockaddr *, socklen_t);
 static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
+    static int (*next_fn)(int, const struct sockaddr *, socklen_t);
+    if (!next_fn) next_fn = dlsym(RTLD_NEXT, "connect");
     if (addr && addr->sa_family == AF_INET) {
         struct sockaddr_in sin;
         memcpy(&sin, addr, sizeof(sin));
         uint16_t port = ntohs(sin.sin_port);
         if (port == 80 && sin.sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
             sin.sin_port = htons(18881);   // dispatch mock
-            return orig_connect(fd, (struct sockaddr *)&sin, sizeof(sin));
+            return next_fn(fd, (struct sockaddr *)&sin, sizeof(sin));
         }
     }
-    return orig_connect(fd, addr, len);
+    return next_fn(fd, addr, len);
 }
 
 DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)
