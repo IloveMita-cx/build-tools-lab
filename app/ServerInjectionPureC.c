@@ -1,6 +1,6 @@
 // Pure C injection, defensive: nothing heavy runs in the constructor.
-// A detached thread waits 2s, then boots Python step by step, logging every stage
-// to a file and to stderr so Console.app shows it.
+// Waits 2s, then boots Python from the bundled framework, redirects Python's
+// stdout/stderr into a log file, and runs the local game server.
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <pthread.h>
@@ -17,7 +17,7 @@ typedef const char *(*py_ver_t)(void);
 static FILE *gLog;
 
 static void oflog(const char *fmt, ...) {
-    char line[2048];
+    char line[4096];
     va_list ap;
     va_start(ap, fmt);
     vsnprintf(line, sizeof(line), fmt, ap);
@@ -79,6 +79,7 @@ static void *thread_main(void *arg) {
     setenv("PYTHONPATH", site, 1);
     setenv("PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION", "python", 1);
     setenv("PYTHONUNBUFFERED", "1", 1);
+    setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
     setenv("GS_TCP_HOST", "127.0.0.1", 1);
     setenv("OVERFIELD_BIND", "127.0.0.1", 1);
     setenv("OVERFIELD_UID", "100000", 1);
@@ -89,25 +90,43 @@ static void *thread_main(void *arg) {
     py_init();
     if (py_ver) oflog("python %s", py_ver());
 
+    py_run(
+        "import os,sys\n"
+        "_p=os.path.join(os.environ['OF_DOCS'],'ofhost-py.log')\n"
+        "_f=open(_p,'a',buffering=1,encoding='utf-8',errors='replace')\n"
+        "sys.stdout=_f; sys.stderr=_f\n"
+        "print('--- python booted', sys.version)\n");
+
     const char *script =
-        "import os,sys,tarfile\n"
-        "print('ofhost: python up')\n"
-        "docs=os.environ['OF_DOCS']; base=os.environ['OF_BASE']\n"
-        "work=os.path.join(docs,'ofserver')\n"
-        "marker=os.path.join(work,'out','game_server','server.py')\n"
-        "if not os.path.exists(marker):\n"
-        "    tar=os.path.join(base,'payload','server.tar.gz')\n"
-        "    os.makedirs(work,exist_ok=True)\n"
-        "    tarfile.open(tar,'r:gz').extractall(work)\n"
-        "print('ofhost: payload ready')\n"
-        "os.chdir(os.path.join(work,'out','game_server'))\n"
-        "sys.argv=['server.py']\n"
-        "import runpy\n"
-        "runpy.run_path('server.py',run_name='__main__')\n";
+        "import os,sys,traceback\n"
+        "def _main():\n"
+        "    docs=os.environ['OF_DOCS']; base=os.environ['OF_BASE']\n"
+        "    print('OF_BASE=',base,'OF_DOCS=',docs,flush=True)\n"
+        "    work=os.path.join(docs,'ofserver')\n"
+        "    marker=os.path.join(work,'out','game_server','server.py')\n"
+        "    print('marker=',marker,'exists=',os.path.exists(marker),flush=True)\n"
+        "    if not os.path.exists(marker):\n"
+        "        tar=os.path.join(base,'payload','server.tar.gz')\n"
+        "        print('extract',tar,'exists=',os.path.exists(tar),flush=True)\n"
+        "        os.makedirs(work,exist_ok=True)\n"
+        "        import tarfile\n"
+        "        tarfile.open(tar,'r:gz').extractall(work)\n"
+        "        print('extracted ok',flush=True)\n"
+        "    os.chdir(os.path.join(work,'out','game_server'))\n"
+        "    print('cwd=',os.getcwd(),flush=True)\n"
+        "    sys.argv=['server.py']\n"
+        "    import runpy\n"
+        "    runpy.run_path('server.py',run_name='__main__')\n"
+        "try:\n"
+        "    _main()\n"
+        "except SystemExit as e:\n"
+        "    print('SystemExit',e,flush=True)\n"
+        "except BaseException:\n"
+        "    traceback.print_exc()\n";
 
     oflog("starting server.py");
     int rc = py_run(script);
-    oflog("server exited rc=%d", rc);
+    oflog("server exited rc=%d (details in ofhost-py.log)", rc);
     return NULL;
 }
 
