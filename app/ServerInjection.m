@@ -262,12 +262,7 @@ static void ofhost_init(void) {
         gMainLog = [[gDocs stringByAppendingPathComponent:@"ofhost.log"] copy];
         gPyLog = [[gDocs stringByAppendingPathComponent:@"ofhost-py.log"] copy];
 
-        // overlay: retry until UIApplication/scene exists
-        for (int i = 0; i < 20; i++) {
-            double delay = 0.5 + i * 0.5;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{ ShowOverlay(); });
-        }
+        // no on-screen overlay: the log goes to tmp/ofhost*.log only
 
         pthread_t th; pthread_attr_t attr;
         pthread_attr_init(&attr);
