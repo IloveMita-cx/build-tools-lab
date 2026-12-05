@@ -137,6 +137,12 @@ static NSString *TailOfFile(NSString *path, NSUInteger lines) {
     [self.view addGestureRecognizer:tap];
 }
 
+- (BOOL)shouldAutorotate { return YES; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAll; }
+- (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation {
+    return (UIInterfaceOrientation)[UIApplication sharedApplication].statusBarOrientation;
+}
+
 - (void)hideOverlay {
     [gTimer invalidate]; gTimer = nil;
     UIWindow *win = gOverlay; gOverlay = nil;
@@ -152,7 +158,7 @@ static NSString *TailOfFile(NSString *path, NSUInteger lines) {
     BOOL ready = [gTextView.text containsString:@"tcp gateway listening"] ||
                  [gTextView.text containsString:@"control panel:"];
     NSTimeInterval elapsed = -[gStart timeIntervalSinceNow];
-    if ((ready && elapsed > 5) || elapsed > 45) [self hideOverlay];
+    if ((ready && elapsed > 5) || elapsed > 12) [self hideOverlay];
 }
 @end
 
@@ -209,6 +215,7 @@ static void StartServer(void) {
         setenv("OVERFIELD_BIND", "127.0.0.1", 1);
         setenv("OVERFIELD_UID", "100000", 1);
         setenv("OVERFIELD_CHANNEL", "tap", 1);
+        setenv("OVERFIELD_GATE_PORT", "11001", 1);
         setenv("OF_BASE", [gBase UTF8String], 1);
         setenv("OF_DOCS", [gDocs UTF8String], 1);
 
