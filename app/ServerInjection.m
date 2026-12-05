@@ -25,10 +25,6 @@ static NSString *gBase;
 static NSString *gDocs;
 static NSString *gMainLog;
 static NSString *gPyLog;
-static UIWindow *gOverlay;
-static UITextView *gTextView;
-static NSTimer *gTimer;
-static NSDate *gStart;
 
 static void oflog(NSString *fmt, ...) {
     va_list ap; va_start(ap, fmt);
@@ -102,98 +98,90 @@ static NSString *TailOfFile(NSString *path, NSUInteger lines) {
     return [[parts subarrayWithRange:NSMakeRange(parts.count - lines, lines)] componentsJoinedByString:@"\n"];
 }
 
-@interface OFLogOverlay : UIViewController
+// overlay as a subview of the game window: does not steal key-window focus and
+// inherits the game's orientation automatically.
+@interface OFLogView : UIView
+@property (nonatomic, strong) UITextView *text;
+@property (nonatomic, strong) UILabel *title;
+@property (nonatomic, strong) NSDate *started;
+@property (nonatomic, strong) NSTimer *timer;
 @end
 
-@implementation OFLogOverlay
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithWhite:0.04 alpha:0.95];
-    CGRect b = self.view.bounds;
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16, 62, b.size.width - 32, 40)];
-    title.numberOfLines = 2;
-    title.font = [UIFont boldSystemFontOfSize:14];
-    title.textColor = [UIColor colorWithRed:0.45 green:1.0 blue:0.65 alpha:1.0];
-    title.text = @"OverField · 本机服务端启动中…";
-    [self.view addSubview:title];
+@implementation OFLogView
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (!self) return nil;
+    self.backgroundColor = [UIColor colorWithWhite:0.04 alpha:0.95];
+    self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 
-    gTextView = [[UITextView alloc] initWithFrame:CGRectMake(10, 106, b.size.width - 20, b.size.height - 168)];
-    gTextView.editable = NO;
-    gTextView.selectable = NO;
-    gTextView.backgroundColor = [UIColor clearColor];
-    gTextView.textColor = [UIColor colorWithWhite:0.88 alpha:1.0];
-    UIFont *mono = [UIFont fontWithName:@"Menlo" size:10];
-    gTextView.font = mono ? mono : [UIFont systemFontOfSize:10];
-    [self.view addSubview:gTextView];
+    _title = [[UILabel alloc] initWithFrame:CGRectMake(16, 46, frame.size.width - 32, 32)];
+    _title.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    _title.numberOfLines = 2;
+    _title.font = [UIFont boldSystemFontOfSize:13];
+    _title.textColor = [UIColor colorWithRed:0.45 green:1.0 blue:0.65 alpha:1.0];
+    _title.text = @"OverField · 本机服务端启动中…";
+    [self addSubview:_title];
 
-    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(16, b.size.height - 44, b.size.width - 32, 28)];
-    hint.text = @"轻点屏幕关闭日志";
+    _text = [[UITextView alloc] initWithFrame:CGRectMake(10, 82, frame.size.width - 20, frame.size.height - 132)];
+    _text.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    _text.editable = NO; _text.selectable = NO;
+    _text.backgroundColor = [UIColor clearColor];
+    _text.textColor = [UIColor colorWithWhite:0.88 alpha:1.0];
+    UIFont *mono = [UIFont fontWithName:@"Menlo" size:9];
+    _text.font = mono ? mono : [UIFont systemFontOfSize:9];
+    [self addSubview:_text];
+
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(16, frame.size.height - 34, frame.size.width - 32, 24)];
+    hint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+    hint.text = @"轻点关闭日志（12 秒后自动关闭）";
     hint.textAlignment = NSTextAlignmentCenter;
-    hint.textColor = [UIColor colorWithWhite:0.5 alpha:1.0];
-    hint.font = [UIFont systemFontOfSize:11];
-    [self.view addSubview:hint];
+    hint.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
+    hint.font = [UIFont systemFontOfSize:10];
+    [self addSubview:hint];
 
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(hideOverlay)];
-    [self.view addGestureRecognizer:tap];
-}
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(close)];
+    [self addGestureRecognizer:tap];
 
-- (BOOL)shouldAutorotate { return YES; }
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAll; }
-- (UIInterfaceOrientation)preferredInterfaceOrientationForPresentation {
-    return (UIInterfaceOrientation)[UIApplication sharedApplication].statusBarOrientation;
-}
-
-- (void)hideOverlay {
-    [gTimer invalidate]; gTimer = nil;
-    UIWindow *win = gOverlay; gOverlay = nil;
-    [UIView animateWithDuration:0.25 animations:^{ win.alpha = 0; } completion:^(BOOL ok) {
-        win.hidden = YES; win.rootViewController = nil;
-    }];
+    _started = [NSDate date];
+    _timer = [NSTimer scheduledTimerWithTimeInterval:0.7 target:self selector:@selector(refresh) userInfo:nil repeats:YES];
+    return self;
 }
 
 - (void)refresh {
-    gTextView.text = [NSString stringWithFormat:@"%@\n\n---- server ----\n%@",
-                      TailOfFile(gMainLog, 5), TailOfFile(gPyLog, 20)];
-    if (gTextView.text.length > 1) [gTextView scrollRangeToVisible:NSMakeRange(gTextView.text.length - 1, 1)];
-    BOOL ready = [gTextView.text containsString:@"tcp gateway listening"] ||
-                 [gTextView.text containsString:@"control panel:"];
-    NSTimeInterval elapsed = -[gStart timeIntervalSinceNow];
-    if ((ready && elapsed > 5) || elapsed > 12) [self hideOverlay];
+    self.text.text = [NSString stringWithFormat:@"%@\n\n---- server ----\n%@",
+                      TailOfFile(gMainLog, 5), TailOfFile(gPyLog, 18)];
+    if (self.text.text.length > 1) [self.text scrollRangeToVisible:NSMakeRange(self.text.text.length - 1, 1)];
+    NSTimeInterval elapsed = -[self.started timeIntervalSinceNow];
+    BOOL ready = [self.text.text containsString:@"tcp gateway listening"] ||
+                 [self.text.text containsString:@"control panel:"];
+    if ((ready && elapsed > 5) || elapsed > 12) [self close];
+}
+
+- (void)close {
+    [self.timer invalidate]; self.timer = nil;
+    [UIView animateWithDuration:0.25 animations:^{ self.alpha = 0; } completion:^(BOOL ok) { [self removeFromSuperview]; }];
 }
 @end
 
-static UIWindowScene *ActiveScene(void) {
+static UIWindow *GameWindow(void) {
     for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
-        if ([s isKindOfClass:[UIWindowScene class]] && s.activationState == UISceneActivationStateForegroundActive)
-            return (UIWindowScene *)s;
+        if (![s isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *w in ((UIWindowScene *)s).windows) {
+            if (w.rootViewController) return w;
+        }
     }
-    for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
-        if ([s isKindOfClass:[UIWindowScene class]]) return (UIWindowScene *)s;
-    }
-    return nil;
+    return [UIApplication sharedApplication].keyWindow;
 }
 
 static void ShowOverlay(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (gOverlay) return;
-        UIWindowScene *scene = ActiveScene();
-        UIWindow *win = scene ? [[UIWindow alloc] initWithWindowScene:scene]
-                              : [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
-        win.windowLevel = UIWindowLevelAlert + 1;
-        win.backgroundColor = [UIColor clearColor];
-        win.rootViewController = [[OFLogOverlay alloc] init];
-        win.hidden = NO;
-        gOverlay = win;
-        gStart = [NSDate date];
-        oflog(@"overlay shown (scene=%@)", scene ? @"yes" : @"no");
-        gTimer = [NSTimer scheduledTimerWithTimeInterval:0.7 repeats:YES block:^(NSTimer *t) {
-            UIViewController *vc = gOverlay.rootViewController;
-            if (vc && [vc isKindOfClass:[OFLogOverlay class]]) [(OFLogOverlay *)vc refresh];
-            else [t invalidate];
-        }];
+        UIWindow *host = GameWindow();
+        if (!host) { return; }
+        OFLogView *v = [[OFLogView alloc] initWithFrame:host.bounds];
+        [host addSubview:v];
+        oflog(@"overlay attached (host=%@)", NSStringFromClass([host class]));
     });
 }
-
 // ---------------------------------------------------------------- server
 static void StartServer(void) {
     @autoreleasepool {
