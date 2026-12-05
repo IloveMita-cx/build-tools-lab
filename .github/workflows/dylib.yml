@@ -6,6 +6,7 @@ on:
     branches: [ main ]
     paths:
       - 'app/ServerInjectionPureC.c'
+      - 'tools/show_macho.py'
       - '.github/workflows/dylib.yml'
 
 jobs:
@@ -17,8 +18,9 @@ jobs:
       - name: toolchain
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang git xz-utils
+          sudo apt-get install -y -qq clang lld git
           clang --version | head -2
+          ld.lld --version
 
       - name: iOS SDK (theos, sparse)
         run: |
@@ -29,40 +31,14 @@ jobs:
           cd ..
           mv sdk_repo/iPhoneOS15.6.sdk ./iPhoneOS15.6.sdk
           du -sh iPhoneOS15.6.sdk
-          ls iPhoneOS15.6.sdk/usr/lib/libSystem.tbd
 
       - name: compile libofhost.dylib
         run: |
           set -euo pipefail
-          clang -target arm64-apple-ios15.6 -isysroot "$PWD/iPhoneOS15.6.sdk" \
-            -O2 -dynamiclib -fno-autolink \
-            -install_name "@rpath/libofhost.dylib" \
-            app/ServerInjectionPureC.c -o libofhost.dylib
+          clang -target arm64-apple-ios15.6 -isysroot "$PWD/iPhoneOS15.6.sdk" -fuse-ld=lld -O2 -dynamiclib -fno-autolink -install_name "@rpath/libofhost.dylib" app/ServerInjectionPureC.c -o libofhost.dylib
           file libofhost.dylib
           ls -lh libofhost.dylib
-          echo "--- build version (expect: platform IOS):"
-          python3 - <<'PY'
-          import struct
-          d = open('libofhost.dylib','rb').read()
-          ncmds = struct.unpack_from('<I', d, 16)[0]
-          pos = 32
-          for _ in range(ncmds):
-              cmd, size = struct.unpack_from('<II', d, pos)
-              if cmd == 0x32:
-                  plat, minos, sdk = struct.unpack_from('<III', d, pos+8)
-                  print('LC_BUILD_VERSION platform=%d minos=%x sdk=%x' % (plat, minos, sdk))
-                  break
-              pos += size
-          print('--- load commands:')
-          pos = 32
-          for _ in range(ncmds):
-              cmd, size = struct.unpack_from('<II', d, pos)
-              if cmd == 0xc:
-                  off = struct.unpack_from('<I', d, pos+24)[0]
-                  name = d[pos+off:pos+size].split(b'\0')[0].decode()
-                  print('  LC_LOAD_DYLIB', name)
-              pos += size
-          PY
+          python3 tools/show_macho.py libofhost.dylib
 
       - uses: actions/upload-artifact@v4
         with:
