@@ -1,4 +1,4 @@
-// Pure C injection, defensive: nothing heavy runs in the constructor.
+﻿// Pure C injection, defensive: nothing heavy runs in the constructor.
 // Waits 2s, then boots Python from the bundled framework, redirects Python's
 // stdout/stderr into a log file, and runs the local game server.
 #include <dlfcn.h>
@@ -85,6 +85,7 @@ static void *thread_main(void *arg) {
     setenv("OVERFIELD_UID", "100000", 1);
     setenv("OF_BASE", base, 1);
     setenv("OF_DOCS", docs, 1);
+    setenv("OVERFIELD_CHANNEL", "tap", 1);
 
     oflog("Py_Initialize");
     py_init();
@@ -112,6 +113,14 @@ static void *thread_main(void *arg) {
         "        import tarfile\n"
         "        tarfile.open(tar,'r:gz').extractall(work)\n"
         "        print('extracted ok',flush=True)\n"
+        "    skel=os.path.join(work,'out','server_skel')\n"
+        "    sys.path.insert(0,skel)\n"
+        "    try:\n"
+        "        import threading, dispatch_mock\n"
+        "        threading.Thread(target=dispatch_mock.main,args=(18881,),daemon=True).start()\n"
+        "        print('dispatch mock started on 18881',flush=True)\n"
+        "    except BaseException:\n"
+        "        print('dispatch mock failed:',flush=True); traceback.print_exc()\n"
         "    os.chdir(os.path.join(work,'out','game_server'))\n"
         "    print('cwd=',os.getcwd(),flush=True)\n"
         "    sys.argv=['server.py']\n"
