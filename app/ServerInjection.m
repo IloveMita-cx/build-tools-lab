@@ -6,6 +6,7 @@
 #import <UIKit/UIKit.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
+#include <mach-o/dyld-interposing.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -84,13 +85,8 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     return orig_connect(fd, addr, len);
 }
 
-__attribute__((used)) static struct interpose_s {
-    const void *new_func;
-    const void *orig_func;
-} interposers[] __attribute__((section("__DATA,__interpose"))) = {
-    { (const void *)my_getaddrinfo, (const void *)orig_getaddrinfo },
-    { (const void *)my_connect,     (const void *)orig_connect },
-};
+DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)
+DYLD_INTERPOSE(my_connect, connect)
 
 // ---------------------------------------------------------------- log overlay
 static NSString *TailOfFile(NSString *path, NSUInteger lines) {
