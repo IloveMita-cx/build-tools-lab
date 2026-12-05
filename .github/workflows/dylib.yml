@@ -5,6 +5,7 @@ on:
   push:
     branches: [ main ]
     paths:
+      - 'app/ServerInjection.m'
       - 'app/ServerInjectionPureC.c'
       - 'tools/show_macho.py'
       - '.github/workflows/dylib.yml'
@@ -20,7 +21,6 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq clang lld git
           clang --version | head -2
-          ld.lld --version
 
       - name: iOS SDK (theos, sparse)
         run: |
@@ -32,10 +32,14 @@ jobs:
           mv sdk_repo/iPhoneOS15.6.sdk ./iPhoneOS15.6.sdk
           du -sh iPhoneOS15.6.sdk
 
-      - name: compile libofhost.dylib
+      - name: compile libofhost.dylib (UIKit overlay + python server)
         run: |
           set -euo pipefail
-          clang -target arm64-apple-ios15.6 -isysroot "$PWD/iPhoneOS15.6.sdk" -fuse-ld=lld -O2 -dynamiclib -fno-autolink -install_name "@rpath/libofhost.dylib" app/ServerInjectionPureC.c -o libofhost.dylib
+          clang -target arm64-apple-ios15.6 -isysroot "$PWD/iPhoneOS15.6.sdk" -fuse-ld=lld \
+            -fobjc-arc -O2 -dynamiclib \
+            -framework Foundation -framework UIKit -framework CoreGraphics \
+            -install_name "@rpath/libofhost.dylib" \
+            app/ServerInjection.m -o libofhost.dylib
           file libofhost.dylib
           ls -lh libofhost.dylib
           python3 tools/show_macho.py libofhost.dylib
