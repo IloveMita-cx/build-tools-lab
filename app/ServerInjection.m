@@ -7,7 +7,10 @@
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <netdb.h>
+#include <stdlib.h>
+#include <strings.h>
 #include <netinet/in.h>
+#include <arpa/inet.h>
 #include <pthread.h>
 #include <string.h>
 #include <sys/socket.h>
@@ -39,53 +42,68 @@ static void oflog(NSString *fmt, ...) {
 }
 
 // ---------------------------------------------------------------- dns / socket redirect
-static BOOL HostRedirect(NSString *host) {
-    if (host.length == 0) return NO;
-    NSString *h = host.lowercaseString;
-    return [h containsString:@"inutan.com"] || [h containsString:@"overfield"] ||
-           [h containsString:@"neko"] || [h containsString:@"kfkj"];
+static int HostRedirectC(const char *host) {
+    if (!host) return 0;
+    static const char *needles[] = { "inutan.com", "overfield", "kfkj", "neko" };
+    for (unsigned i = 0; i < sizeof(needles) / sizeof(needles[0]); i++) {
+        if (strcasestr(host, needles[i])) return 1;
+    }
+    return 0;
 }
 
 static int my_getaddrinfo(const char *node, const char *service,
                           const struct addrinfo *hints, struct addrinfo **res) {
-    static int (*next_fn)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
-    if (!next_fn) next_fn = dlsym(RTLD_NEXT, "getaddrinfo");
-    if (node) {
-        NSString *h = [NSString stringWithUTF8String:node];
-        if (HostRedirect(h)) {
-            struct addrinfo *ai = calloc(1, sizeof(struct addrinfo));
-            struct sockaddr_in *sin = calloc(1, sizeof(struct sockaddr_in));
-            ai->ai_family = AF_INET;
-            ai->ai_socktype = SOCK_STREAM;
-            ai->ai_protocol = IPPROTO_TCP;
-            ai->ai_addrlen = sizeof(struct sockaddr_in);
-            sin->sin_family = AF_INET;
-            sin->sin_port = htons(80);
-            sin->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            ai->ai_addr = (struct sockaddr *)sin;
-            *res = ai;
-            oflog(@"dns redirect %@ -> 127.0.0.1", h);
-            return 0;
-        }
+    static int (*next_fn)(const char *, const char *, const struct addrinfo *, struct addrinfo **) = NULL;
+    if (!next_fn) next_fn = (int (*)(const char *, const char *, const struct addrinfo *, struct addrinfo **))
+        dlsym(RTLD_NEXT, "getaddrinfo");
+
+    if (node && res && HostRedirectC(node)) {
+        int port = 80;
+        if (service) port = atoi(service);
+        if (port <= 0) port = 80;
+
+        struct addrinfo *ai = (struct addrinfo *)calloc(1, sizeof(struct addrinfo));
+        struct sockaddr_in *sin = (struct sockaddr_in *)calloc(1, sizeof(struct sockaddr_in));
+        if (!ai || !sin) { free(ai); free(sin); return EAI_MEMORY; }
+
+        sin->sin_len = (uint8_t)sizeof(struct sockaddr_in);
+        sin->sin_family = AF_INET;
+        sin->sin_port = htons((uint16_t)port);
+        sin->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+        ai->ai_flags = hints ? hints->ai_flags : 0;
+        ai->ai_family = AF_INET;
+        ai->ai_socktype = (hints && hints->ai_socktype) ? hints->ai_socktype : SOCK_STREAM;
+        ai->ai_protocol = (hints && hints->ai_protocol) ? hints->ai_protocol : IPPROTO_TCP;
+        ai->ai_addrlen = sizeof(struct sockaddr_in);
+        ai->ai_addr = (struct sockaddr *)sin;
+        ai->ai_canonname = NULL;
+        ai->ai_next = NULL;
+        *res = ai;
+        oflog(@"dns redirect %s:%d -> 127.0.0.1:%d", node, port, port);
+        return 0;
     }
+
+    if (!next_fn) return EAI_FAIL;
     return next_fn(node, service, hints, res);
 }
 
 static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
-    static int (*next_fn)(int, const struct sockaddr *, socklen_t);
-    if (!next_fn) next_fn = dlsym(RTLD_NEXT, "connect");
-    if (addr && addr->sa_family == AF_INET) {
+    static int (*next_fn)(int, const struct sockaddr *, socklen_t) = NULL;
+    if (!next_fn) next_fn = (int (*)(int, const struct sockaddr *, socklen_t))dlsym(RTLD_NEXT, "connect");
+    if (!next_fn) return -1;
+
+    if (addr && addr->sa_family == AF_INET && len >= (socklen_t)sizeof(struct sockaddr_in)) {
         struct sockaddr_in sin;
         memcpy(&sin, addr, sizeof(sin));
-        uint16_t port = ntohs(sin.sin_port);
-        if (port == 80 && sin.sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
-            sin.sin_port = htons(18881);   // dispatch mock
+        if (ntohs(sin.sin_port) == 80 &&
+            sin.sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
+            sin.sin_port = htons(18881);
             return next_fn(fd, (struct sockaddr *)&sin, sizeof(sin));
         }
     }
     return next_fn(fd, addr, len);
 }
-
 DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)
 DYLD_INTERPOSE(my_connect, connect)
 
