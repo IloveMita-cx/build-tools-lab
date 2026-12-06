@@ -123,6 +123,27 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     if (!g_next_connect) return -1;
     return g_next_connect(fd, addr, len);
 }
+// record bundle paths that fail to open (diagnostic for missing resources)
+#define MISS_MAX 64
+static char g_miss[MISS_MAX][256];
+static volatile int g_miss_n = 0;
+
+static int my_open(const char *path, int oflag, ...) {
+    static int (*next_open)(const char *, int, ...) = NULL;
+    if (!next_open) next_open = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, "open");
+    int fd = next_open(path, oflag, 0);
+    if (fd < 0 && path && strstr(path, ".bundle")) {
+        int idx = g_miss_n;
+        if (idx < MISS_MAX) {
+            strncpy(g_miss[idx], path, 255);
+            g_miss[idx][255] = '\0';
+            g_miss_n = idx + 1;
+        }
+    }
+    return fd;
+}
+
+DYLD_INTERPOSE(my_open, open)
 DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)
 DYLD_INTERPOSE(my_connect, connect)
 
@@ -298,6 +319,12 @@ static void *MonitorThread(void *arg) {
         @autoreleasepool {
             oflog(@"stats dns_game=%d dns_block=%d conn_redir=%d",
                   g_hit_game, g_hit_block, g_conn_redir);
+            if (g_miss_n > 0 && (tick % 5) == 0) {
+                oflog(@"missing-bundles=%d", g_miss_n);
+                for (int i = 0; i < g_miss_n && i < 12; i++) {
+                    oflog(@"   MISS %s", g_miss[i]);
+                }
+            }
             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
                 int unity = 0, metal = 0, python = 0, il2cpp = 0;
