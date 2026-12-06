@@ -57,14 +57,29 @@ static void ResolveNextSymbols(void) {
     }
 }
 
-static int LooksLikeGameHost(const char *h) {
+// 1 = game server (redirect to loopback:80 -> dispatch mock)
+// 2 = third-party SDK endpoint (redirect to loopback so it fails immediately
+//     instead of blocking the client on a 60s timeout)
+static int HostKind(const char *h) {
     if (!h) return 0;
-    return (strstr(h, "inutan.com") != NULL);
+    if (strstr(h, "inutan.com") != NULL) return 1;
+    static const char *block[] = {
+        "bdurl.net", "oceanengine.com", "umeng.com", "umengcloud.com",
+        "bugly.qq.com", "jpush.cn", "getui.com", "igexin.com",
+        "sensorsdata", "growingio.com", "app-measurement.com",
+        "google-analytics.com", "doubleclick.net", "facebook.com",
+        "appsflyer.com", "adjust.com", "thinkingdata", "mixpanel"
+    };
+    for (unsigned i = 0; i < sizeof(block) / sizeof(block[0]); i++) {
+        if (strstr(h, block[i]) != NULL) return 2;
+    }
+    return 0;
 }
 
 static int my_getaddrinfo(const char *node, const char *service,
                           const struct addrinfo *hints, struct addrinfo **res) {
-    if (node && res && LooksLikeGameHost(node)) {
+    int kind = (node && res) ? HostKind(node) : 0;
+    if (kind != 0) {
         struct addrinfo *ai = (struct addrinfo *)calloc(1, sizeof(struct addrinfo));
         struct sockaddr_in *sin = (struct sockaddr_in *)calloc(1, sizeof(struct sockaddr_in));
         if (!ai || !sin) { if (ai) free(ai); if (sin) free(sin); return EAI_MEMORY; }
@@ -82,6 +97,7 @@ static int my_getaddrinfo(const char *node, const char *service,
         ai->ai_addr = (struct sockaddr *)sin;
         ai->ai_canonname = NULL;
         ai->ai_next = NULL;
+        if (kind == 2) sin->sin_port = htons((uint16_t)(service ? atoi(service) : 443));
         *res = ai;
         return 0;
     }
