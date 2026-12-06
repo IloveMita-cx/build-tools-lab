@@ -291,11 +291,27 @@ static void StartServer(void) {
 }
 
 static void *MonitorThread(void *arg) {
+    int tick = 0;
     for (;;) {
         sleep(2);
+        tick++;
         @autoreleasepool {
             oflog(@"stats dns_game=%d dns_block=%d conn_redir=%d",
                   g_hit_game, g_hit_block, g_conn_redir);
+            if (tick == 3 || tick == 10 || tick == 30) {
+                uint32_t n = _dyld_image_count();
+                int unity = 0, metal = 0, python = 0, il2cpp = 0;
+                for (uint32_t i = 0; i < n; i++) {
+                    const char *nm = _dyld_get_image_name(i);
+                    if (!nm) continue;
+                    if (strstr(nm, "UnityFramework")) unity = 1;
+                    if (strstr(nm, "Metal")) metal = 1;
+                    if (strstr(nm, "Python")) python = 1;
+                    if (strstr(nm, "il2cpp") || strstr(nm, "GameAssembly")) il2cpp = 1;
+                }
+                oflog(@"images=%u unity=%d metal=%d python=%d il2cpp=%d",
+                      (unsigned)n, unity, metal, python, il2cpp);
+            }
         }
     }
     return NULL;
