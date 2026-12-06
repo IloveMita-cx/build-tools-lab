@@ -46,6 +46,9 @@ static void oflog(NSString *fmt, ...) {
 // threads, so nothing heavy (ObjC, logging, dlsym) may happen in this path.
 static int (*g_next_getaddrinfo)(const char *, const char *, const struct addrinfo *, struct addrinfo **) = NULL;
 static int (*g_next_connect)(int, const struct sockaddr *, socklen_t) = NULL;
+static volatile int g_hit_game = 0;
+static volatile int g_hit_block = 0;
+static volatile int g_conn_redir = 0;
 
 static void ResolveNextSymbols(void) {
     if (!g_next_getaddrinfo) {
@@ -98,6 +101,7 @@ static int my_getaddrinfo(const char *node, const char *service,
         ai->ai_canonname = NULL;
         ai->ai_next = NULL;
         if (kind == 2) sin->sin_port = htons((uint16_t)(service ? atoi(service) : 443));
+        if (kind == 1) g_hit_game++; else g_hit_block++;
         *res = ai;
         return 0;
     }
@@ -111,6 +115,7 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
         memcpy(&sin, addr, sizeof(sin));
         if (ntohs(sin.sin_port) == 80 && sin.sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
             sin.sin_port = htons(18881);
+            g_conn_redir++;
             if (!g_next_connect) return -1;
             return g_next_connect(fd, (struct sockaddr *)&sin, sizeof(sin));
         }
@@ -285,6 +290,17 @@ static void StartServer(void) {
     }
 }
 
+static void *MonitorThread(void *arg) {
+    for (;;) {
+        sleep(2);
+        @autoreleasepool {
+            oflog(@"stats dns_game=%d dns_block=%d conn_redir=%d",
+                  g_hit_game, g_hit_block, g_conn_redir);
+        }
+    }
+    return NULL;
+}
+
 static void *ServerThread(void *arg) { sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
@@ -301,5 +317,7 @@ static void ofhost_init(void) {
         pthread_attr_init(&attr);
         pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
         pthread_create(&th, &attr, ServerThread, NULL);
+        pthread_t mth;
+        pthread_create(&mth, &attr, MonitorThread, NULL);
     }
 }
