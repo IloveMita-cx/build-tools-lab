@@ -42,35 +42,38 @@ static void oflog(NSString *fmt, ...) {
 }
 
 // ---------------------------------------------------------------- dns / socket redirect
-static int HostRedirectC(const char *host) {
-    if (!host) return 0;
-    static const char *needles[] = { "inutan.com", "overfield", "kfkj", "neko" };
-    for (unsigned i = 0; i < sizeof(needles) / sizeof(needles[0]); i++) {
-        if (strcasestr(host, needles[i])) return 1;
+// Minimal, stack-frugal interposers: the system resolver runs on small-stack
+// threads, so nothing heavy (ObjC, logging, dlsym) may happen in this path.
+static int (*g_next_getaddrinfo)(const char *, const char *, const struct addrinfo *, struct addrinfo **) = NULL;
+static int (*g_next_connect)(int, const struct sockaddr *, socklen_t) = NULL;
+
+static void ResolveNextSymbols(void) {
+    if (!g_next_getaddrinfo) {
+        g_next_getaddrinfo = (int (*)(const char *, const char *, const struct addrinfo *, struct addrinfo **))
+            dlsym(RTLD_NEXT, "getaddrinfo");
     }
-    return 0;
+    if (!g_next_connect) {
+        g_next_connect = (int (*)(int, const struct sockaddr *, socklen_t))dlsym(RTLD_NEXT, "connect");
+    }
+}
+
+static int LooksLikeGameHost(const char *h) {
+    if (!h) return 0;
+    return (strstr(h, "inutan.com") != NULL);
 }
 
 static int my_getaddrinfo(const char *node, const char *service,
                           const struct addrinfo *hints, struct addrinfo **res) {
-    static int (*next_fn)(const char *, const char *, const struct addrinfo *, struct addrinfo **) = NULL;
-    if (!next_fn) next_fn = (int (*)(const char *, const char *, const struct addrinfo *, struct addrinfo **))
-        dlsym(RTLD_NEXT, "getaddrinfo");
-
-    if (node && res && HostRedirectC(node)) {
-        int port = 80;
-        if (service) port = atoi(service);
-        if (port <= 0) port = 80;
-
+    if (node && res && LooksLikeGameHost(node)) {
         struct addrinfo *ai = (struct addrinfo *)calloc(1, sizeof(struct addrinfo));
         struct sockaddr_in *sin = (struct sockaddr_in *)calloc(1, sizeof(struct sockaddr_in));
-        if (!ai || !sin) { free(ai); free(sin); return EAI_MEMORY; }
-
+        if (!ai || !sin) { if (ai) free(ai); if (sin) free(sin); return EAI_MEMORY; }
+        int port = service ? atoi(service) : 80;
+        if (port <= 0) port = 80;
         sin->sin_len = (uint8_t)sizeof(struct sockaddr_in);
         sin->sin_family = AF_INET;
         sin->sin_port = htons((uint16_t)port);
         sin->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-
         ai->ai_flags = hints ? hints->ai_flags : 0;
         ai->ai_family = AF_INET;
         ai->ai_socktype = (hints && hints->ai_socktype) ? hints->ai_socktype : SOCK_STREAM;
@@ -80,29 +83,24 @@ static int my_getaddrinfo(const char *node, const char *service,
         ai->ai_canonname = NULL;
         ai->ai_next = NULL;
         *res = ai;
-        oflog(@"dns redirect %s:%d -> 127.0.0.1:%d", node, port, port);
         return 0;
     }
-
-    if (!next_fn) return EAI_FAIL;
-    return next_fn(node, service, hints, res);
+    if (!g_next_getaddrinfo) return EAI_FAIL;
+    return g_next_getaddrinfo(node, service, hints, res);
 }
 
 static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
-    static int (*next_fn)(int, const struct sockaddr *, socklen_t) = NULL;
-    if (!next_fn) next_fn = (int (*)(int, const struct sockaddr *, socklen_t))dlsym(RTLD_NEXT, "connect");
-    if (!next_fn) return -1;
-
     if (addr && addr->sa_family == AF_INET && len >= (socklen_t)sizeof(struct sockaddr_in)) {
         struct sockaddr_in sin;
         memcpy(&sin, addr, sizeof(sin));
-        if (ntohs(sin.sin_port) == 80 &&
-            sin.sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
+        if (ntohs(sin.sin_port) == 80 && sin.sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
             sin.sin_port = htons(18881);
-            return next_fn(fd, (struct sockaddr *)&sin, sizeof(sin));
+            if (!g_next_connect) return -1;
+            return g_next_connect(fd, (struct sockaddr *)&sin, sizeof(sin));
         }
     }
-    return next_fn(fd, addr, len);
+    if (!g_next_connect) return -1;
+    return g_next_connect(fd, addr, len);
 }
 DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)
 DYLD_INTERPOSE(my_connect, connect)
@@ -224,6 +222,7 @@ static void StartServer(void) {
         setenv("OVERFIELD_GATE_PORT", "11001", 1);
         setenv("OF_BASE", [gBase UTF8String], 1);
         setenv("OF_DOCS", [gDocs UTF8String], 1);
+        ResolveNextSymbols();
 
         py_init();
         if (py_ver) oflog(@"python %s", py_ver());
