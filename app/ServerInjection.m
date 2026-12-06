@@ -123,6 +123,31 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     if (!g_next_connect) return -1;
     return g_next_connect(fd, addr, len);
 }
+// ---- safe fopen probe: resolve libsystem's fopen directly (never RTLD_NEXT) ----
+static FILE *(*g_real_fopen)(const char *, const char *) = NULL;
+static char g_miss[48][256];
+static volatile int g_miss_n = 0;
+
+static void ResolveFopen(void) {
+    void *h = dlopen("/usr/lib/libSystem.B.dylib", RTLD_LAZY);
+    if (h) g_real_fopen = (FILE *(*)(const char *, const char *))dlsym(h, "fopen");
+}
+
+static FILE *my_fopen(const char *path, const char *mode) {
+    if (!g_real_fopen) return NULL;
+    FILE *fp = g_real_fopen(path, mode);
+    if (!fp && path && (strstr(path, ".bundle") || strstr(path, "yoo"))) {
+        int i = g_miss_n;
+        if (i < 48) {
+            strncpy(g_miss[i], path, 255);
+            g_miss[i][255] = '\0';
+            g_miss_n = i + 1;
+        }
+    }
+    return fp;
+}
+
+DYLD_INTERPOSE(my_fopen, fopen)
 DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)
 DYLD_INTERPOSE(my_connect, connect)
 
@@ -299,6 +324,13 @@ static void *MonitorThread(void *arg) {
             oflog(@"stats dns_game=%d dns_block=%d conn_redir=%d",
                   g_hit_game, g_hit_block, g_conn_redir);
 
+            if (g_miss_n > 0 && (tick % 4) == 0) {
+                oflog(@"fopen-miss=%d", g_miss_n);
+                for (int i = 0; i < g_miss_n && i < 8; i++) {
+                    const char *s = strrchr(g_miss[i], '/');
+                    oflog(@"   MISS %s", s ? s + 1 : g_miss[i]);
+                }
+            }
             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
                 int unity = 0, metal = 0, python = 0, il2cpp = 0;
@@ -335,6 +367,7 @@ static void ofhost_init(void) {
         pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
         pthread_create(&th, &attr, ServerThread, NULL);
         pthread_t mth;
+        ResolveFopen();
         pthread_create(&mth, &attr, MonitorThread, NULL);
     }
 }
