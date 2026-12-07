@@ -290,30 +290,58 @@ static void StartServer(void) {
     }
 }
 
+static void PokeUnity(void);
+
+static void PokeUnity(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @autoreleasepool {
+            Class fw = NSClassFromString(@"UnityFramework");
+            if (!fw) { oflog(@"UNITY class missing"); return; }
+            id inst = nil;
+            if ([fw respondsToSelector:@selector(getInstance)]) {
+                inst = ((id (*)(id, SEL))objc_msgSend)((id)fw, @selector(getInstance));
+            }
+            oflog(@"UNITY fw=%p inst=%p", fw, inst);
+            if (inst) {
+                if ([inst respondsToSelector:@selector(appRemoveLaunchScreen)]) {
+                    ((void (*)(id, SEL))objc_msgSend)(inst, @selector(appRemoveLaunchScreen));
+                    oflog(@"UNITY removed launch screen");
+                }
+                if ([inst respondsToSelector:@selector(applicationWillResignActive:)]) {
+                    // no-op guard, just record availability
+                    oflog(@"UNITY has lifecycle hooks");
+                }
+            }
+            Class appCls = NSClassFromString(@"UnityAppController");
+            oflog(@"UNITY appController=%@", appCls ? NSStringFromClass(appCls) : @"nil");
+            UIApplication *app = [UIApplication sharedApplication];
+            oflog(@"UNITY appState=%ld", (long)app.applicationState);
+        }
+    });
+}
+
 static void DumpUIState(void);
 
 static void DumpUIState(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        @autoreleasepool {
-            UIApplication *app = [UIApplication sharedApplication];
-            NSArray *windows = [[app windows] copy];
-            NSInteger metalLayers = 0;
-            NSMutableString *desc = [NSMutableString string];
-            for (UIWindow *w in windows) {
-                [desc appendFormat:@" win(%@ a=%d sub=%lu)", NSStringFromClass([w class]),
-                 (int)w.isHidden == 0, (unsigned long)[[w subviews] count]];
-                for (UIView *v in [w subviews]) {
-                    [desc appendFormat:@" %@", NSStringFromClass([v class])];
-                    for (CALayer *l in [[v layer] sublayers]) {
-                        if ([l isKindOfClass:NSClassFromString(@"CAMetalLayer")]) metalLayers++;
-                    }
-                    if ([[v layer] isKindOfClass:NSClassFromString(@"CAMetalLayer")]) metalLayers++;
+    @autoreleasepool {
+        UIApplication *app = [UIApplication sharedApplication];
+        NSArray *windows = [[app windows] copy];
+        NSInteger metalLayers = 0;
+        NSMutableString *desc = [NSMutableString string];
+        for (UIWindow *w in windows) {
+            [desc appendFormat:@" win(%@ hidden=%d sub=%lu)", NSStringFromClass([w class]),
+             (int)w.isHidden, (unsigned long)[[w subviews] count]];
+            for (UIView *v in [w subviews]) {
+                [desc appendFormat:@" %@", NSStringFromClass([v class])];
+                if ([[v layer] isKindOfClass:NSClassFromString(@"CAMetalLayer")]) metalLayers++;
+                for (CALayer *l in [[v layer] sublayers]) {
+                    if ([l isKindOfClass:NSClassFromString(@"CAMetalLayer")]) metalLayers++;
                 }
             }
-            oflog(@"UI state=%ld windows=%lu metal=%ld %@",
-                  (long)app.applicationState, (unsigned long)[windows count], (long)metalLayers, desc);
         }
-    });
+        oflog(@"UI state=%ld windows=%lu metal=%ld %@",
+              (long)app.applicationState, (unsigned long)[windows count], (long)metalLayers, desc);
+    }
 }
 
 static void SampleAllThreads(void);
@@ -333,6 +361,7 @@ static void *MonitorThread(void *arg) {
             SampleMainThread();
             if (tick >= 2 && tick <= 8) SampleAllThreads();
             if (tick == 4 || tick == 10 || tick == 20) DumpUIState();
+            if (tick == 6) PokeUnity();
             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
                 int unity = 0, metal = 0, python = 0, il2cpp = 0;
