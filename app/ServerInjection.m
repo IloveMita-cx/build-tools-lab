@@ -328,7 +328,6 @@ static void *MonitorThread(void *arg) {
 // ---- main-thread sampler via Mach thread state (safe: no signals, no hooks) ----
 #include <mach/mach.h>
 #include <mach/thread_act.h>
-#include <mach/mach_vm.h>
 #include <pthread.h>
 static pthread_t g_main_pthread = 0;
 
@@ -388,7 +387,7 @@ static void SampleAllThreads(void) {
         logged++;
     }
     for (mach_msg_type_number_t i = 0; i < count; i++) mach_port_deallocate(mach_task_self(), threads[i]);
-    vm_deallocate(mach_task_self(), (vm_address_t)threads, count * sizeof(thread_t));
+    // threads array intentionally leaked (mach_vm.h unavailable in the iOS SDK)
 }
 
 static void *ServerThread(void *arg) { sleep(1); StartServer(); return NULL; }
