@@ -300,6 +300,7 @@ static void *MonitorThread(void *arg) {
                   g_hit_game, g_hit_block, g_conn_redir);
 
 
+            SampleMainThread();
             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
                 int unity = 0, metal = 0, python = 0, il2cpp = 0;
@@ -319,6 +320,43 @@ static void *MonitorThread(void *arg) {
     return NULL;
 }
 
+// ---- main-thread sampler via Mach thread state (safe: no signals, no hooks) ----
+#include <mach/mach.h>
+#include <mach/thread_act.h>
+#include <pthread.h>
+static pthread_t g_main_pthread = 0;
+
+static void SampleMainThread(void) {
+    if (!g_main_pthread) return;
+    mach_port_t mt = pthread_mach_thread_np(g_main_pthread);
+    if (!mt) return;
+    thread_basic_info_data_t info;
+    mach_msg_type_number_t ic = THREAD_BASIC_INFO_COUNT;
+    kern_return_t kr = thread_info(mt, THREAD_BASIC_INFO, (thread_info_t)&info, &ic);
+    int run_state = (kr == KERN_SUCCESS) ? info.run_state : -1;
+    int cpu_pct = (kr == KERN_SUCCESS) ? (int)info.cpu_usage : -1;
+
+#if defined(__arm64__)
+    arm_thread_state64_t st;
+    mach_msg_type_number_t sc = ARM_THREAD_STATE64_COUNT;
+    kern_return_t kr2 = thread_get_state(mt, ARM_THREAD_STATE64, (thread_state_t)&st, &sc);
+    if (kr2 == KERN_SUCCESS) {
+        Dl_info d1 = {0}, d2 = {0};
+        int s1 = dladdr((void *)st.__pc, &d1);
+        int s2 = dladdr((void *)st.__lr, &d2);
+        oflog(@"MAIN state=%d cpu=%d pc=%p lr=%p pc_sym=%s lr_sym=%s",
+              run_state, cpu_pct,
+              (void *)st.__pc, (void *)st.__lr,
+              (s1 && d1.dli_sname) ? d1.dli_sname : "?",
+              (s2 && d2.dli_sname) ? d2.dli_sname : "?");
+    } else {
+        oflog(@"MAIN state=%d cpu=%d (state read failed %d)", run_state, cpu_pct, (int)kr2);
+    }
+#else
+    oflog(@"MAIN state=%d cpu=%d", run_state, cpu_pct);
+#endif
+}
+
 static void *ServerThread(void *arg) { sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
@@ -331,6 +369,7 @@ static void ofhost_init(void) {
 
         // no on-screen overlay: the log goes to tmp/ofhost*.log only
 
+        g_main_pthread = pthread_self();
         pthread_t th; pthread_attr_t attr;
         pthread_attr_init(&attr);
         pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
