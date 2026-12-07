@@ -290,6 +290,8 @@ static void StartServer(void) {
     }
 }
 
+static void SampleAllThreads(void);
+
 static void SampleMainThread(void);
 
 static void *MonitorThread(void *arg) {
@@ -303,6 +305,7 @@ static void *MonitorThread(void *arg) {
 
 
             SampleMainThread();
+            if (tick >= 2 && tick <= 8) SampleAllThreads();
             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
                 int unity = 0, metal = 0, python = 0, il2cpp = 0;
@@ -325,6 +328,7 @@ static void *MonitorThread(void *arg) {
 // ---- main-thread sampler via Mach thread state (safe: no signals, no hooks) ----
 #include <mach/mach.h>
 #include <mach/thread_act.h>
+#include <mach/mach_vm.h>
 #include <pthread.h>
 static pthread_t g_main_pthread = 0;
 
@@ -357,6 +361,34 @@ static void SampleMainThread(void) {
 #else
     oflog(@"MAIN state=%d cpu=%d", run_state, cpu_pct);
 #endif
+}
+
+static void SampleAllThreads(void) {
+    thread_act_array_t threads = NULL;
+    mach_msg_type_number_t count = 0;
+    if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS) return;
+    int logged = 0;
+    for (mach_msg_type_number_t i = 0; i < count && logged < 6; i++) {
+        thread_basic_info_data_t info;
+        mach_msg_type_number_t ic = THREAD_BASIC_INFO_COUNT;
+        if (thread_info(threads[i], THREAD_BASIC_INFO, (thread_info_t)&info, &ic) != KERN_SUCCESS) continue;
+        if (info.cpu_usage < 30 && info.run_state != 2) continue;
+#if defined(__arm64__)
+        arm_thread_state64_t st;
+        mach_msg_type_number_t sc = ARM_THREAD_STATE64_COUNT;
+        const char *sym = "?";
+        if (thread_get_state(threads[i], ARM_THREAD_STATE64, (thread_state_t)&st, &sc) == KERN_SUCCESS) {
+            Dl_info d = {0};
+            if (dladdr((void *)st.__pc, &d) && d.dli_sname) sym = d.dli_sname;
+        }
+        oflog(@"THR cpu=%d state=%d sym=%s", (int)info.cpu_usage, (int)info.run_state, sym);
+#else
+        oflog(@"THR cpu=%d state=%d", (int)info.cpu_usage, (int)info.run_state);
+#endif
+        logged++;
+    }
+    for (mach_msg_type_number_t i = 0; i < count; i++) mach_port_deallocate(mach_task_self(), threads[i]);
+    vm_deallocate(mach_task_self(), (vm_address_t)threads, count * sizeof(thread_t));
 }
 
 static void *ServerThread(void *arg) { sleep(1); StartServer(); return NULL; }
