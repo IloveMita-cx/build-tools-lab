@@ -4,6 +4,7 @@
 //  3. shows an on-screen log overlay until the gateway is up (or a tap)
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#include <objc/message.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <netdb.h>
