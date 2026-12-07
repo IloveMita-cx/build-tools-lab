@@ -123,7 +123,7 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     if (!g_next_connect) return -1;
     return g_next_connect(fd, addr, len);
 }
-DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)
+// DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)  // removed: broke all other DNS, caused 100% CPU spin on main thread
 DYLD_INTERPOSE(my_connect, connect)
 
 // ---------------------------------------------------------------- log overlay
