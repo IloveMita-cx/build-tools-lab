@@ -290,6 +290,8 @@ static void StartServer(void) {
     }
 }
 
+static void SampleMainThread(void);
+
 static void *MonitorThread(void *arg) {
     int tick = 0;
     for (;;) {
