@@ -293,31 +293,20 @@ static void StartServer(void) {
 static void PokeUnity(void);
 
 static void PokeUnity(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        @autoreleasepool {
-            Class fw = NSClassFromString(@"UnityFramework");
-            if (!fw) { oflog(@"UNITY class missing"); return; }
-            id inst = nil;
-            if ([fw respondsToSelector:@selector(getInstance)]) {
-                inst = ((id (*)(id, SEL))objc_msgSend)((id)fw, @selector(getInstance));
+    @autoreleasepool {
+        Class fw = NSClassFromString(@"UnityFramework");
+        oflog(@"UNITY class=%p", fw);
+        if (fw && [fw respondsToSelector:@selector(getInstance)]) {
+            id inst = ((id (*)(id, SEL))objc_msgSend)((id)fw, @selector(getInstance));
+            oflog(@"UNITY inst=%p", inst);
+            if (inst && [inst respondsToSelector:@selector(appRemoveLaunchScreen)]) {
+                ((void (*)(id, SEL))objc_msgSend)(inst, @selector(appRemoveLaunchScreen));
+                oflog(@"UNITY removed launch screen");
             }
-            oflog(@"UNITY fw=%p inst=%p", fw, inst);
-            if (inst) {
-                if ([inst respondsToSelector:@selector(appRemoveLaunchScreen)]) {
-                    ((void (*)(id, SEL))objc_msgSend)(inst, @selector(appRemoveLaunchScreen));
-                    oflog(@"UNITY removed launch screen");
-                }
-                if ([inst respondsToSelector:@selector(applicationWillResignActive:)]) {
-                    // no-op guard, just record availability
-                    oflog(@"UNITY has lifecycle hooks");
-                }
-            }
-            Class appCls = NSClassFromString(@"UnityAppController");
-            oflog(@"UNITY appController=%@", appCls ? NSStringFromClass(appCls) : @"nil");
-            UIApplication *app = [UIApplication sharedApplication];
-            oflog(@"UNITY appState=%ld", (long)app.applicationState);
         }
-    });
+        Class ac = NSClassFromString(@"UnityAppController");
+        oflog(@"UNITY appController=%@", ac ? NSStringFromClass(ac) : @"nil");
+    }
 }
 
 static void DumpUIState(void);
