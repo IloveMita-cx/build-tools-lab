@@ -436,7 +436,8 @@ static void SampleAllThreads(void) {
     // threads array intentionally leaked (mach_vm.h unavailable in the iOS SDK)
 }
 
-static void *ServerThread(void *arg) { sleep(1); StartServer(); return NULL; }
+static void *ServerThread(void *arg) {
+    oflog(@"BUILD_TAG v34 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
