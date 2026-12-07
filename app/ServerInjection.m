@@ -124,7 +124,7 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     return g_next_connect(fd, addr, len);
 }
 // DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)  // removed: broke all other DNS, caused 100% CPU spin on main thread
-DYLD_INTERPOSE(my_connect, connect)
+// DYLD_INTERPOSE(my_connect, connect)  // removed: spun main thread at 100% CPU
 
 // ---------------------------------------------------------------- log overlay
 static NSString *TailOfFile(NSString *path, NSUInteger lines) {
