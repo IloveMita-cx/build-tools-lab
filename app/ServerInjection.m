@@ -422,6 +422,29 @@ static void DumpUIState(void) {
 
 static void SampleAllThreads(void);
 
+static void WritePatchPlaceholders(void) {
+    NSString *rel = @"Assets/ResBundle/CodePatch/iOS/Assembly-CSharp.patch.bytes";
+    NSMutableArray *roots = [NSMutableArray array];
+    NSArray *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    if (docs.count) {
+        [roots addObject:docs[0]];
+        [roots addObject:[docs[0] stringByAppendingPathComponent:@"Documents"]];
+    }
+    if (gBase) {
+        [roots addObject:gBase];
+        [roots addObject:[gBase stringByAppendingPathComponent:@"Data/Raw"]];
+    }
+    NSData *payload = [@"OFHOST-PLACEHOLDER-PATCH" dataUsingEncoding:NSUTF8StringEncoding];
+    for (NSString *root in roots) {
+        NSString *full = [root stringByAppendingPathComponent:rel];
+        NSString *dir = [full stringByDeletingLastPathComponent];
+        [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                                  withIntermediateDirectories:YES attributes:nil error:NULL];
+        BOOL ok = [payload writeToFile:full atomically:YES];
+        oflog(@"PATCH %@ %@", ok ? @"wrote" : @"FAILED", full);
+    }
+}
+
 static void SampleMainThread(void);
 
 static void *MonitorThread(void *arg) {
@@ -535,6 +558,7 @@ static void ofhost_init(void) {
 
         // no on-screen overlay: the log goes to tmp/ofhost*.log only
 
+        WritePatchPlaceholders();
         g_main_pthread = pthread_self();
         pthread_t th; pthread_attr_t attr;
         pthread_attr_init(&attr);
