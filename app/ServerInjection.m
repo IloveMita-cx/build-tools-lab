@@ -599,7 +599,18 @@ static void ofhost_init(void) {
 
         SuppressATT();
         WritePatchPlaceholders();
-        g_cap_fd = open("/tmp/ofhost-stdio.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
+        {
+            NSString *capPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"ofhost-stdio.log"];
+            int capFd = open([capPath UTF8String], O_WRONLY | O_CREAT | O_APPEND, 0644);
+            if (capFd >= 0) {
+                dup2(capFd, 1);
+                dup2(capFd, 2);
+                g_cap_fd = capFd;
+                oflog(@"stdio redirected to %@", capPath);
+            } else {
+                oflog(@"stdio redirect failed errno=%d", errno);
+            }
+        }
         g_main_pthread = pthread_self();
         pthread_t th; pthread_attr_t attr;
         pthread_attr_init(&attr);
