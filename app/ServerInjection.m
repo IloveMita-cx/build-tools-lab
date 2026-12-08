@@ -117,7 +117,8 @@ static int my_getaddrinfo(const char *node, const char *service,
 // 14.103.227.113 is the hard-coded dispatch host the client dials at startup.
 // Only that destination is redirected; everything else is passed straight through
 // with a raw syscall so we never recurse into ourselves.
-#define OF_DISPATCH_IP 0x0E67E371u   /* 14.103.227.113 */
+#define OF_DISPATCH_IP 0x0E67E371u   /* 14.103.227.113 dispatch */
+#define OF_CHECK_IP    0x08080808u   /* 8.8.8.8 connectivity probe */
 
 static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     if (!addr || addr->sa_family != AF_INET)
@@ -128,7 +129,7 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     uint32_t ip = ntohl(sin.sin_addr.s_addr);
     int port = ntohs(sin.sin_port);
 
-    if (ip == OF_DISPATCH_IP && port == 80) {
+    if ((ip == OF_DISPATCH_IP || ip == OF_CHECK_IP) && port == 80) {
         struct sockaddr_in redir;
         memset(&redir, 0, sizeof(redir));
         redir.sin_len = (uint8_t)sizeof(redir);
@@ -136,14 +137,15 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
         redir.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         redir.sin_port = htons(18881);
         g_conn_redir++;
-        if (g_conn_log < 8) {
+        if (g_conn_log < 40) {
             g_conn_log++;
-            oflog(@"CONN redirect dispatch 14.103.227.113:80 -> 127.0.0.1:18881");
+            oflog(@"CONN redirect %d.%d.%d.%d:80 -> 127.0.0.1:18881",
+                  (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF));
         }
         return (int)syscall(SYS_connect, fd, (struct sockaddr *)&redir, sizeof(redir));
     }
 
-    if (g_conn_log < 12 && (port == 80 || port == 443)) {
+    if (g_conn_log < 40 && (port == 80 || port == 443)) {
         g_conn_log++;
         oflog(@"CONN passthru %d.%d.%d.%d:%d",
               (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF), port);
