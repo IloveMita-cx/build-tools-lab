@@ -168,6 +168,15 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
 DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)
 // Network.framework uses connectx() instead of connect(); intercept it too so the
 // hard-coded dispatch host still lands on our local mock.
+// Capture whatever the engine writes to stdout/stderr (Unity log, YooAsset errors).
+static int g_cap_fd = -1;
+static ssize_t my_write(int fd, const void *buf, size_t n) {
+    if ((fd == 1 || fd == 2) && g_cap_fd >= 0 && buf && n > 0) {
+        (void)syscall(SYS_write, g_cap_fd, buf, n);
+    }
+    return (ssize_t)syscall(SYS_write, fd, buf, n);
+}
+
 static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
                        unsigned int flags, const struct iovec *iov, unsigned int iovcnt,
                        size_t *len, sae_connid_t *connid) {
@@ -211,6 +220,7 @@ static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
 }
 
 DYLD_INTERPOSE(my_connectx, connectx)
+DYLD_INTERPOSE(my_write, write)
 DYLD_INTERPOSE(my_connect, connect)
 
 // ---------------------------------------------------------------- log overlay
@@ -573,6 +583,7 @@ static void ofhost_init(void) {
         // no on-screen overlay: the log goes to tmp/ofhost*.log only
 
         WritePatchPlaceholders();
+        g_cap_fd = open("/tmp/ofhost-stdio.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
         g_main_pthread = pthread_self();
         pthread_t th; pthread_attr_t attr;
         pthread_attr_init(&attr);
