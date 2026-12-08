@@ -340,25 +340,35 @@ static void PokeUnity(void) {
 
 static void DumpUIState(void);
 
+static void DumpViewTree(UIView *v, int depth, NSMutableString *out, int *metal) {
+    if (!v || depth > 3) return;
+    for (int i = 0; i < depth; i++) [out appendString:@"  "];
+    [out appendFormat:@"%@ frame=%.0fx%.0f hidden=%d",
+     NSStringFromClass([v class]), v.frame.size.width, v.frame.size.height, (int)v.isHidden];
+    if ([[v layer] isKindOfClass:NSClassFromString(@"CAMetalLayer")]) {
+        [out appendString:@" [METAL]"];
+        (*metal)++;
+    }
+    [out appendString:@"
+"];
+    for (UIView *s in [v subviews]) DumpViewTree(s, depth + 1, out, metal);
+}
+
 static void DumpUIState(void) {
     @autoreleasepool {
         UIApplication *app = [UIApplication sharedApplication];
         NSArray *windows = [[app windows] copy];
-        NSInteger metalLayers = 0;
         NSMutableString *desc = [NSMutableString string];
+        int metal = 0;
         for (UIWindow *w in windows) {
-            [desc appendFormat:@" win(%@ hidden=%d sub=%lu)", NSStringFromClass([w class]),
-             (int)w.isHidden, (unsigned long)[[w subviews] count]];
-            for (UIView *v in [w subviews]) {
-                [desc appendFormat:@" %@", NSStringFromClass([v class])];
-                if ([[v layer] isKindOfClass:NSClassFromString(@"CAMetalLayer")]) metalLayers++;
-                for (CALayer *l in [[v layer] sublayers]) {
-                    if ([l isKindOfClass:NSClassFromString(@"CAMetalLayer")]) metalLayers++;
-                }
-            }
+            [desc appendFormat:@"WINDOW %@ hidden=%d
+", NSStringFromClass([w class]), (int)w.isHidden];
+            if ([[w layer] isKindOfClass:NSClassFromString(@"CAMetalLayer")]) metal++;
+            for (UIView *v in [w subviews]) DumpViewTree(v, 1, desc, &metal);
         }
-        oflog(@"UI state=%ld windows=%lu metal=%ld %@",
-              (long)app.applicationState, (unsigned long)[windows count], (long)metalLayers, desc);
+        oflog(@"UI state=%ld windows=%lu metal=%d
+%@",
+              (long)app.applicationState, (unsigned long)[windows count], metal, desc);
     }
 }
 
