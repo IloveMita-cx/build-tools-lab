@@ -86,34 +86,42 @@ static int HostKind(const char *h) {
     return 0;
 }
 
+// Safe DNS hijack: game/CDN domains resolve to loopback (our mock),
+// everything else fails fast (EAI_NONAME) instead of spinning.
 static int my_getaddrinfo(const char *node, const char *service,
                           const struct addrinfo *hints, struct addrinfo **res) {
-    int kind = (node && res) ? HostKind(node) : 0;
-    if (kind != 0) {
-        struct addrinfo *ai = (struct addrinfo *)calloc(1, sizeof(struct addrinfo));
-        struct sockaddr_in *sin = (struct sockaddr_in *)calloc(1, sizeof(struct sockaddr_in));
-        if (!ai || !sin) { if (ai) free(ai); if (sin) free(sin); return EAI_MEMORY; }
-        int port = service ? atoi(service) : 80;
-        if (port <= 0) port = 80;
-        sin->sin_len = (uint8_t)sizeof(struct sockaddr_in);
-        sin->sin_family = AF_INET;
-        sin->sin_port = htons((uint16_t)port);
-        sin->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        ai->ai_flags = hints ? hints->ai_flags : 0;
-        ai->ai_family = AF_INET;
-        ai->ai_socktype = (hints && hints->ai_socktype) ? hints->ai_socktype : SOCK_STREAM;
-        ai->ai_protocol = (hints && hints->ai_protocol) ? hints->ai_protocol : IPPROTO_TCP;
-        ai->ai_addrlen = sizeof(struct sockaddr_in);
-        ai->ai_addr = (struct sockaddr *)sin;
-        ai->ai_canonname = NULL;
-        ai->ai_next = NULL;
-        if (kind == 2) sin->sin_port = htons((uint16_t)(service ? atoi(service) : 443));
-        if (kind == 1) g_hit_game++; else g_hit_block++;
-        *res = ai;
-        return 0;
-    }
-    if (!g_next_getaddrinfo) return EAI_FAIL;
-    return g_next_getaddrinfo(node, service, hints, res);
+    if (!node || !res) return EAI_NONAME;
+
+    int match = (strstr(node, "inutan.com") != NULL) ||
+                (strstr(node, "cloudfront.net") != NULL) ||
+                (strstr(node, "bdurl.net") != NULL) ||
+                (strstr(node, "oceanengine.com") != NULL);
+    if (!match) return EAI_NONAME;
+
+    struct addrinfo *ai = (struct addrinfo *)calloc(1, sizeof(struct addrinfo));
+    struct sockaddr_in *sin = (struct sockaddr_in *)calloc(1, sizeof(struct sockaddr_in));
+    if (!ai || !sin) { if (ai) free(ai); if (sin) free(sin); return EAI_MEMORY; }
+
+    int port = 80;
+    if (service) { int v = atoi(service); if (v > 0) port = v; }
+
+    sin->sin_len = (uint8_t)sizeof(struct sockaddr_in);
+    sin->sin_family = AF_INET;
+    sin->sin_port = htons((uint16_t)port);
+    sin->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+    ai->ai_flags = 0;
+    ai->ai_family = AF_INET;
+    ai->ai_socktype = hints ? hints->ai_socktype : SOCK_STREAM;
+    ai->ai_protocol = hints ? hints->ai_protocol : 0;
+    ai->ai_addrlen = sizeof(struct sockaddr_in);
+    ai->ai_addr = (struct sockaddr *)sin;
+    ai->ai_canonname = NULL;
+    ai->ai_next = NULL;
+
+    g_hit_game++;
+    *res = ai;
+    return 0;
 }
 
 // 14.103.227.113 is the hard-coded dispatch host the client dials at startup.
@@ -131,7 +139,10 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     uint32_t ip = ntohl(sin.sin_addr.s_addr);
     int port = ntohs(sin.sin_port);
 
-    if ((ip == OF_DISPATCH_IP && (port == 80 || port == 443)) || (ip == OF_CHECK_IP && port == 80)) {
+    int is_loop = (ip == 0x7F000001u);
+    if ((ip == OF_DISPATCH_IP && (port == 80 || port == 443)) ||
+        (ip == OF_CHECK_IP && port == 80) ||
+        (is_loop && (port == 80 || port == 443))) {
         struct sockaddr_in redir;
         memset(&redir, 0, sizeof(redir));
         redir.sin_len = (uint8_t)sizeof(redir);
@@ -154,7 +165,7 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     }
     return (int)syscall(SYS_connect, fd, addr, len);
 }
-// DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)  // removed: broke all other DNS, caused 100% CPU spin on main thread
+DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)
 // Network.framework uses connectx() instead of connect(); intercept it too so the
 // hard-coded dispatch host still lands on our local mock.
 static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
@@ -166,7 +177,10 @@ static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
         uint32_t ip = ntohl(sin.sin_addr.s_addr);
         int port = ntohs(sin.sin_port);
 
-        if ((ip == OF_DISPATCH_IP && (port == 80 || port == 443)) || (ip == OF_CHECK_IP && port == 80)) {
+        int is_loop = (ip == 0x7F000001u);
+    if ((ip == OF_DISPATCH_IP && (port == 80 || port == 443)) ||
+        (ip == OF_CHECK_IP && port == 80) ||
+        (is_loop && (port == 80 || port == 443))) {
             struct sockaddr_in redir;
             memset(&redir, 0, sizeof(redir));
             redir.sin_len = (uint8_t)sizeof(redir);
