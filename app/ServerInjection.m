@@ -349,8 +349,7 @@ static void DumpViewTree(UIView *v, int depth, NSMutableString *out, int *metal)
         [out appendString:@" [METAL]"];
         (*metal)++;
     }
-    [out appendString:@"
-"];
+    [out appendString:@"\n"];
     for (UIView *s in [v subviews]) DumpViewTree(s, depth + 1, out, metal);
 }
 
@@ -361,13 +360,11 @@ static void DumpUIState(void) {
         NSMutableString *desc = [NSMutableString string];
         int metal = 0;
         for (UIWindow *w in windows) {
-            [desc appendFormat:@"WINDOW %@ hidden=%d
-", NSStringFromClass([w class]), (int)w.isHidden];
+            [desc appendFormat:@"WINDOW %@ hidden=%d\n", NSStringFromClass([w class]), (int)w.isHidden];
             if ([[w layer] isKindOfClass:NSClassFromString(@"CAMetalLayer")]) metal++;
             for (UIView *v in [w subviews]) DumpViewTree(v, 1, desc, &metal);
         }
-        oflog(@"UI state=%ld windows=%lu metal=%d
-%@",
+        oflog(@"UI state=%ld windows=%lu metal=%d\n%@",
               (long)app.applicationState, (unsigned long)[windows count], metal, desc);
     }
 }
