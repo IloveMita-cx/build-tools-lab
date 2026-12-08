@@ -114,23 +114,21 @@ static int my_getaddrinfo(const char *node, const char *service,
     return g_next_getaddrinfo(node, service, hints, res);
 }
 
+// 14.103.227.113 is the hard-coded dispatch host the client dials at startup.
+// Only that destination is redirected; everything else is passed straight through
+// with a raw syscall so we never recurse into ourselves.
+#define OF_DISPATCH_IP 0x0E67E371u   /* 14.103.227.113 */
+
 static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
-    if (!addr) return (int)syscall(97, fd, addr, len);
-    if (addr->sa_family != AF_INET) return (int)syscall(97, fd, addr, len);
+    if (!addr || addr->sa_family != AF_INET)
+        return (int)syscall(97, fd, addr, len);
 
     struct sockaddr_in sin;
     memcpy(&sin, addr, sizeof(sin));
     uint32_t ip = ntohl(sin.sin_addr.s_addr);
     int port = ntohs(sin.sin_port);
 
-    int o1 = (int)(ip >> 24);
-    int o2 = (int)((ip >> 16) & 0xFF);
-    int is_local = (o1 == 127) || (o1 == 10) ||
-                   (o1 == 192 && o2 == 168) ||
-                   (o1 == 172 && o2 >= 16 && o2 <= 31) ||
-                   (o1 == 169 && o2 == 254);
-
-    if (!is_local && (port == 80 || port == 443)) {
+    if (ip == OF_DISPATCH_IP && port == 80) {
         struct sockaddr_in redir;
         memset(&redir, 0, sizeof(redir));
         redir.sin_len = (uint8_t)sizeof(redir);
@@ -140,10 +138,15 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
         g_conn_redir++;
         if (g_conn_log < 8) {
             g_conn_log++;
-            oflog(@"CONN redirect %d.%d.%d.%d:%d -> 127.0.0.1:18881",
-                  o1, o2, (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF), port);
+            oflog(@"CONN redirect dispatch 14.103.227.113:80 -> 127.0.0.1:18881");
         }
         return (int)syscall(97, fd, (struct sockaddr *)&redir, sizeof(redir));
+    }
+
+    if (g_conn_log < 12 && (port == 80 || port == 443)) {
+        g_conn_log++;
+        oflog(@"CONN passthru %d.%d.%d.%d:%d",
+              (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF), port);
     }
     return (int)syscall(97, fd, addr, len);
 }
