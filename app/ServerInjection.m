@@ -66,6 +66,8 @@ static void ResolveNextSymbols(void) {
 // 1 = game server (redirect to loopback:80 -> dispatch mock)
 // 2 = third-party SDK endpoint (redirect to loopback so it fails immediately
 //     instead of blocking the client on a 60s timeout)
+static volatile int g_conn_log = 0;
+
 static int HostKind(const char *h) {
     if (!h) return 0;
     if (strstr(h, "inutan.com") != NULL) return 1;
