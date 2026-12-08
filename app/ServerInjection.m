@@ -6,6 +6,8 @@
 #import <UIKit/UIKit.h>
 #include <objc/message.h>
 #include <sys/syscall.h>
+#include <sys/uio.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
@@ -153,6 +155,48 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     return (int)syscall(SYS_connect, fd, addr, len);
 }
 // DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)  // removed: broke all other DNS, caused 100% CPU spin on main thread
+// Network.framework uses connectx() instead of connect(); intercept it too so the
+// hard-coded dispatch host still lands on our local mock.
+static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
+                       unsigned int flags, const struct iovec *iov, unsigned int iovcnt,
+                       size_t *len, sae_connid_t *connid) {
+    if (eps && eps->sae_dstaddr && eps->sae_dstaddr->sa_family == AF_INET) {
+        struct sockaddr_in sin;
+        memcpy(&sin, eps->sae_dstaddr, sizeof(sin));
+        uint32_t ip = ntohl(sin.sin_addr.s_addr);
+        int port = ntohs(sin.sin_port);
+
+        if ((ip == OF_DISPATCH_IP || ip == OF_CHECK_IP) && port == 80) {
+            struct sockaddr_in redir;
+            memset(&redir, 0, sizeof(redir));
+            redir.sin_len = (uint8_t)sizeof(redir);
+            redir.sin_family = AF_INET;
+            redir.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            redir.sin_port = htons(18881);
+            g_conn_redir++;
+            if (g_conn_log < 40) {
+                g_conn_log++;
+                oflog(@"CONNX redirect %d.%d.%d.%d:%d -> 127.0.0.1:18881",
+                      (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF), port);
+            }
+            int rc = (int)syscall(SYS_connect, fd, (struct sockaddr *)&redir, sizeof(redir));
+            if (connid) *connid = 1;
+            return rc;
+        }
+        if (g_conn_log < 40) {
+            g_conn_log++;
+            oflog(@"CONNX passthru %d.%d.%d.%d:%d",
+                  (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF), port);
+        }
+        int rc = (int)syscall(SYS_connect, fd, eps->sae_dstaddr, eps->sae_dstaddrlen);
+        if (connid) *connid = 1;
+        if (len) *len = 0;
+        return rc;
+    }
+    return -1;
+}
+
+DYLD_INTERPOSE(my_connectx, connectx)
 DYLD_INTERPOSE(my_connect, connect)
 
 // ---------------------------------------------------------------- log overlay
