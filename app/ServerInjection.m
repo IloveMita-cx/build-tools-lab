@@ -131,7 +131,7 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     uint32_t ip = ntohl(sin.sin_addr.s_addr);
     int port = ntohs(sin.sin_port);
 
-    if ((ip == OF_DISPATCH_IP || ip == OF_CHECK_IP) && port == 80) {
+    if ((ip == OF_DISPATCH_IP && (port == 80 || port == 443)) || (ip == OF_CHECK_IP && port == 80)) {
         struct sockaddr_in redir;
         memset(&redir, 0, sizeof(redir));
         redir.sin_len = (uint8_t)sizeof(redir);
@@ -139,7 +139,7 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
         redir.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         redir.sin_port = htons(18881);
         g_conn_redir++;
-        if (g_conn_log < 40) {
+        if (g_conn_log < 60) {
             g_conn_log++;
             oflog(@"CONN redirect %d.%d.%d.%d:80 -> 127.0.0.1:18881",
                   (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF));
@@ -147,7 +147,7 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
         return (int)syscall(SYS_connect, fd, (struct sockaddr *)&redir, sizeof(redir));
     }
 
-    if (g_conn_log < 40 && (port == 80 || port == 443)) {
+    if (g_conn_log < 60) {
         g_conn_log++;
         oflog(@"CONN passthru %d.%d.%d.%d:%d",
               (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF), port);
@@ -166,7 +166,7 @@ static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
         uint32_t ip = ntohl(sin.sin_addr.s_addr);
         int port = ntohs(sin.sin_port);
 
-        if ((ip == OF_DISPATCH_IP || ip == OF_CHECK_IP) && port == 80) {
+        if ((ip == OF_DISPATCH_IP && (port == 80 || port == 443)) || (ip == OF_CHECK_IP && port == 80)) {
             struct sockaddr_in redir;
             memset(&redir, 0, sizeof(redir));
             redir.sin_len = (uint8_t)sizeof(redir);
@@ -174,7 +174,7 @@ static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
             redir.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
             redir.sin_port = htons(18881);
             g_conn_redir++;
-            if (g_conn_log < 40) {
+            if (g_conn_log < 60) {
                 g_conn_log++;
                 oflog(@"CONNX redirect %d.%d.%d.%d:%d -> 127.0.0.1:18881",
                       (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF), port);
@@ -183,7 +183,7 @@ static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
             if (connid) *connid = 1;
             return rc;
         }
-        if (g_conn_log < 40) {
+        if (g_conn_log < 60) {
             g_conn_log++;
             oflog(@"CONNX passthru %d.%d.%d.%d:%d",
                   (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF), port);
