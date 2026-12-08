@@ -121,7 +121,7 @@ static int my_getaddrinfo(const char *node, const char *service,
 
 static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     if (!addr || addr->sa_family != AF_INET)
-        return (int)syscall(97, fd, addr, len);
+        return (int)syscall(SYS_connect, fd, addr, len);
 
     struct sockaddr_in sin;
     memcpy(&sin, addr, sizeof(sin));
@@ -140,7 +140,7 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
             g_conn_log++;
             oflog(@"CONN redirect dispatch 14.103.227.113:80 -> 127.0.0.1:18881");
         }
-        return (int)syscall(97, fd, (struct sockaddr *)&redir, sizeof(redir));
+        return (int)syscall(SYS_connect, fd, (struct sockaddr *)&redir, sizeof(redir));
     }
 
     if (g_conn_log < 12 && (port == 80 || port == 443)) {
@@ -148,7 +148,7 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
         oflog(@"CONN passthru %d.%d.%d.%d:%d",
               (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF), port);
     }
-    return (int)syscall(97, fd, addr, len);
+    return (int)syscall(SYS_connect, fd, addr, len);
 }
 // DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)  // removed: broke all other DNS, caused 100% CPU spin on main thread
 DYLD_INTERPOSE(my_connect, connect)
