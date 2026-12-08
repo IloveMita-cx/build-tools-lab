@@ -324,6 +324,13 @@ static void StartServer(void) {
         py_run("import os,sys\n"
                "_p=os.path.join(os.environ['OF_DOCS'],'ofhost-py.log')\n"
                "_f=open(_p,'a',buffering=1,encoding='utf-8',errors='replace')\n"
+               "import os as _os\n"
+               "_rel='Assets/ResBundle/CodePatch/iOS/Assembly-CSharp.patch.bytes'\n"
+               "_cands=[os.environ['OF_DOCS'], _os.path.join(os.environ['OF_DOCS'],'Documents'), os.environ['OF_BASE'], _os.path.join(os.environ['OF_BASE'],'Data/Raw'), _os.path.join(os.environ['OF_DOCS'],'yoo/DefaultPackage')]\n"
+               "for _root in _cands:\n"
+               "    try:\n"
+               "        _p2=_os.path.join(_root,_rel); _os.makedirs(_os.path.dirname(_p2),exist_ok=True); open(_p2,'wb').write(b'OFHOST-PLACEHOLDER'); print('PATCH ok:',_p2)\n"
+               "    except Exception as _e: print('PATCH fail:',_root,_e)\n"
                "sys.stdout=_f; sys.stderr=_f\n"
                "print('--- python booted', sys.version)\n");
 
