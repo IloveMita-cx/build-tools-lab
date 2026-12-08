@@ -446,6 +446,21 @@ static void DumpUIState(void) {
 
 static void SampleAllThreads(void);
 
+// Skip the App Tracking Transparency prompt so the game never blocks on it.
+static void SuppressATT(void) {
+    Class att = NSClassFromString(@"ATTrackingManager");
+    if (!att) { oflog(@"ATT class missing"); return; }
+    SEL sel = NSSelectorFromString(@"requestTrackingAuthorizationWithCompletionHandler:");
+    Method m = class_getClassMethod(att, sel);
+    if (!m) { oflog(@"ATT method missing"); return; }
+    IMP imp = imp_implementationWithBlock(^(id _self, void (^completion)(NSInteger)) {
+        oflog(@"ATT suppressed -> denied");
+        if (completion) completion(2);
+    });
+    method_setImplementation(m, imp);
+    oflog(@"ATT interposed");
+}
+
 static void WritePatchPlaceholders(void) {
     NSString *rel = @"Assets/ResBundle/CodePatch/iOS/Assembly-CSharp.patch.bytes";
     NSMutableArray *roots = [NSMutableArray array];
@@ -582,6 +597,7 @@ static void ofhost_init(void) {
 
         // no on-screen overlay: the log goes to tmp/ofhost*.log only
 
+        SuppressATT();
         WritePatchPlaceholders();
         g_cap_fd = open("/tmp/ofhost-stdio.log", O_WRONLY | O_CREAT | O_APPEND, 0644);
         g_main_pthread = pthread_self();
