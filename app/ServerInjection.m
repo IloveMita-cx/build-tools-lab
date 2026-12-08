@@ -5,6 +5,8 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #include <objc/message.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <netdb.h>
@@ -111,21 +113,40 @@ static int my_getaddrinfo(const char *node, const char *service,
 }
 
 static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
-    if (addr && addr->sa_family == AF_INET && len >= (socklen_t)sizeof(struct sockaddr_in)) {
-        struct sockaddr_in sin;
-        memcpy(&sin, addr, sizeof(sin));
-        if (ntohs(sin.sin_port) == 80 && sin.sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
-            sin.sin_port = htons(18881);
-            g_conn_redir++;
-            if (!g_next_connect) return -1;
-            return g_next_connect(fd, (struct sockaddr *)&sin, sizeof(sin));
+    if (!addr) return (int)syscall(97, fd, addr, len);
+    if (addr->sa_family != AF_INET) return (int)syscall(97, fd, addr, len);
+
+    struct sockaddr_in sin;
+    memcpy(&sin, addr, sizeof(sin));
+    uint32_t ip = ntohl(sin.sin_addr.s_addr);
+    int port = ntohs(sin.sin_port);
+
+    int o1 = (int)(ip >> 24);
+    int o2 = (int)((ip >> 16) & 0xFF);
+    int is_local = (o1 == 127) || (o1 == 10) ||
+                   (o1 == 192 && o2 == 168) ||
+                   (o1 == 172 && o2 >= 16 && o2 <= 31) ||
+                   (o1 == 169 && o2 == 254);
+
+    if (!is_local && (port == 80 || port == 443)) {
+        struct sockaddr_in redir;
+        memset(&redir, 0, sizeof(redir));
+        redir.sin_len = (uint8_t)sizeof(redir);
+        redir.sin_family = AF_INET;
+        redir.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        redir.sin_port = htons(18881);
+        g_conn_redir++;
+        if (g_conn_log < 8) {
+            g_conn_log++;
+            oflog(@"CONN redirect %d.%d.%d.%d:%d -> 127.0.0.1:18881",
+                  o1, o2, (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF), port);
         }
+        return (int)syscall(97, fd, (struct sockaddr *)&redir, sizeof(redir));
     }
-    if (!g_next_connect) return -1;
-    return g_next_connect(fd, addr, len);
+    return (int)syscall(97, fd, addr, len);
 }
 // DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)  // removed: broke all other DNS, caused 100% CPU spin on main thread
-// DYLD_INTERPOSE(my_connect, connect)  // removed: spun main thread at 100% CPU
+DYLD_INTERPOSE(my_connect, connect)
 
 // ---------------------------------------------------------------- log overlay
 static NSString *TailOfFile(NSString *path, NSUInteger lines) {
