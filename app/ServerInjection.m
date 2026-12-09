@@ -325,6 +325,11 @@ static void StartServer(void) {
         py_init_t py_init = (py_init_t)dlsym(py, "Py_Initialize");
         py_run_t py_run = (py_run_t)dlsym(py, "PyRun_SimpleString");
         py_ver_t py_ver = (py_ver_t)dlsym(py, "Py_GetVersion");
+        g_py = py;
+        g_py_run = py_run;
+        g_gil_ensure = (void *(*)(void))dlsym(py, "PyGILState_Ensure");
+        g_gil_release = (void (*)(void *))dlsym(py, "PyGILState_Release");
+        oflog(@"py gil helpers: ensure=%p release=%p", (void *)g_gil_ensure, (void *)g_gil_release);
         if (!py_init || !py_run) { oflog(@"python symbols missing"); return; }
 
         setenv("PYTHONHOME", [[gBase stringByAppendingPathComponent:@"Frameworks/Python.framework"] UTF8String], 1);
@@ -458,6 +463,50 @@ static void SuppressATT(void) {
     });
     method_setImplementation(m, imp);
     oflog(@"ATT interposed");
+}
+
+// ---- iOS tombstone: flush player state before suspension ----
+static void *g_py = NULL;
+static int (*g_py_run)(const char *) = NULL;
+static void *(*g_gil_ensure)(void) = NULL;
+static void (*g_gil_release)(void *) = NULL;
+
+static void OF_FlushState(const char *why) {
+    @autoreleasepool {
+        NSString *dir = NSTemporaryDirectory();
+        NSString *path = [dir stringByAppendingPathComponent:@"ofhost_flush.now"];
+        NSError *err = nil;
+        BOOL ok = [@"1" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&err];
+        oflog(@"FLUSH[%s] sentinel=%s", why, ok ? "ok" : "fail");
+
+        if (g_py && g_py_run && g_gil_ensure && g_gil_release) {
+            void *st = g_gil_ensure();
+            if (st) {
+                g_py_run("try:\n"
+                         "    import ofhost_flush as _of\n"
+                         "    _of.flush()\n"
+                         "except Exception:\n"
+                         "    pass\n");
+                g_gil_release(st);
+            }
+            oflog(@"FLUSH[%s] direct done", why);
+        }
+    }
+}
+
+static void OF_InstallFlushObservers(void) {
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    NSOperationQueue *mq = [NSOperationQueue mainQueue];
+
+    [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:mq
+                usingBlock:^(NSNotification *n) { OF_FlushState("resign-active"); }];
+    [nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:mq
+                usingBlock:^(NSNotification *n) { OF_FlushState("background"); }];
+    [nc addObserverForName:UIApplicationWillTerminateNotification object:nil queue:mq
+                usingBlock:^(NSNotification *n) { OF_FlushState("terminate"); }];
+    [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:mq
+                usingBlock:^(NSNotification *n) { oflog(@"FLUSH app active again"); }];
+    oflog(@"flush observers installed");
 }
 
 static void WritePatchPlaceholders(void) {
@@ -594,6 +643,7 @@ static void ofhost_init(void) {
 
         // no on-screen overlay: the log goes to tmp/ofhost*.log only
 
+        OF_InstallFlushObservers();
         SuppressATT();
         WritePatchPlaceholders();
         {
