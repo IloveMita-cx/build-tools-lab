@@ -71,6 +71,7 @@ static void ResolveNextSymbols(void) {
 static volatile int g_conn_log = 0;
 
 // ---- iOS tombstone: flush player state before suspension ----
+static volatile int g_flush_busy = 0;
 static void *g_py = NULL;
 static int (*g_py_run)(const char *) = NULL;
 static void *(*g_gil_ensure)(void) = NULL;
@@ -484,23 +485,72 @@ static void OF_FlushState(const char *why) {
 
         // 2) best-effort direct flush, but NEVER on the main thread: taking the
         //    GIL there could block and trip the iOS watchdog (0x8badf00d).
-        char *tag = strdup(why ? why : "?");
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-            if (g_py && g_py_run && g_gil_ensure && g_gil_release) {
-                void *st = g_gil_ensure();
-                if (st) {
-                    g_py_run("try:\n"
-                             "    import ofhost_flush as _of\n"
-                             "    _of.flush()\n"
-                             "except Exception:\n"
-                             "    pass\n");
-                    g_gil_release(st);
+        // at most one background flush in flight; never block the caller
+        if (__sync_bool_compare_and_swap(&g_flush_busy, 0, 1)) {
+            char *tag = strdup(why ? why : "?");
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                if (g_py && g_py_run && g_gil_ensure && g_gil_release) {
+                    void *st = g_gil_ensure();
+                    if (st) {
+                        g_py_run("try:\n"
+                                 "    import ofhost_flush as _of\n"
+                                 "    _of.flush()\n"
+                                 "except Exception:\n"
+                                 "    pass\n");
+                        g_gil_release(st);
+                    }
+                    oflog(@"FLUSH[%s] direct done", tag);
                 }
-                oflog(@"FLUSH[%s] direct done", tag);
-            }
-            free(tag);
-        });
+                free(tag);
+                __sync_lock_release(&g_flush_busy);
+            });
+        } else {
+            oflog(@"FLUSH[%s] skipped (already running)", why);
+        }
     }
+}
+
+// Low battery / power-mode / memory pressure are also good moments to persist:
+// iOS may jetsam us right after any of them, and none of these need the main
+// thread to do anything heavier than touching a file.
+static void OF_InstallExtraFlushTriggers(void) {
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    NSOperationQueue *mq = [NSOperationQueue mainQueue];
+
+    UIDevice *dev = [UIDevice currentDevice];
+    dev.batteryMonitoringEnabled = YES;
+
+    [nc addObserverForName:UIDeviceBatteryLevelDidChangeNotification object:nil queue:mq
+                usingBlock:^(NSNotification *n) {
+        float lvl = [UIDevice currentDevice].batteryLevel;
+        oflog(@"FLUSH trigger: battery level %.0f%%", lvl * 100.0f);
+        if (lvl >= 0.0f && lvl <= 0.20f) {
+            OF_FlushState("low-battery");
+        }
+    }];
+
+    [nc addObserverForName:UIDeviceBatteryStateDidChangeNotification object:nil queue:mq
+                usingBlock:^(NSNotification *n) {
+        UIDeviceBatteryState st = [UIDevice currentDevice].batteryState;
+        oflog(@"FLUSH trigger: battery state %ld", (long)st);
+        if (st == UIDeviceBatteryStateUnplugged) {
+            OF_FlushState("unplugged");
+        }
+    }];
+
+    [nc addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil queue:mq
+                usingBlock:^(NSNotification *n) {
+        oflog(@"FLUSH trigger: low power mode %d", (int)[[NSProcessInfo processInfo] isLowPowerModeEnabled]);
+        OF_FlushState("power-mode");
+    }];
+
+    [nc addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil queue:mq
+                usingBlock:^(NSNotification *n) {
+        oflog(@"FLUSH trigger: memory warning");
+        OF_FlushState("memory-warning");
+    }];
+
+    oflog(@"extra flush triggers installed");
 }
 
 static void OF_InstallFlushObservers(void) {
@@ -508,7 +558,7 @@ static void OF_InstallFlushObservers(void) {
     NSOperationQueue *mq = [NSOperationQueue mainQueue];
 
     [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:mq
-                usingBlock:^(NSNotification *n) { OF_FlushState("resign-active"); }];
+                usingBlock:^(NSNotification *n) { OF_FlushState("resign-active(call/switcher)"); }];
     [nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:mq
                 usingBlock:^(NSNotification *n) { OF_FlushState("background"); }];
     [nc addObserverForName:UIApplicationWillTerminateNotification object:nil queue:mq
@@ -653,6 +703,7 @@ static void ofhost_init(void) {
         // no on-screen overlay: the log goes to tmp/ofhost*.log only
 
         OF_InstallFlushObservers();
+        OF_InstallExtraFlushTriggers();
         SuppressATT();
         WritePatchPlaceholders();
         {
