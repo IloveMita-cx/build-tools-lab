@@ -70,6 +70,13 @@ static void ResolveNextSymbols(void) {
 //     instead of blocking the client on a 60s timeout)
 static volatile int g_conn_log = 0;
 
+// ---- iOS tombstone: flush player state before suspension ----
+static void *g_py = NULL;
+static int (*g_py_run)(const char *) = NULL;
+static void *(*g_gil_ensure)(void) = NULL;
+static void (*g_gil_release)(void *) = NULL;
+
+
 static int HostKind(const char *h) {
     if (!h) return 0;
     if (strstr(h, "inutan.com") != NULL) return 1;
@@ -464,12 +471,6 @@ static void SuppressATT(void) {
     method_setImplementation(m, imp);
     oflog(@"ATT interposed");
 }
-
-// ---- iOS tombstone: flush player state before suspension ----
-static void *g_py = NULL;
-static int (*g_py_run)(const char *) = NULL;
-static void *(*g_gil_ensure)(void) = NULL;
-static void (*g_gil_release)(void *) = NULL;
 
 static void OF_FlushState(const char *why) {
     @autoreleasepool {
