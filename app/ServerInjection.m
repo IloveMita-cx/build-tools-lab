@@ -238,6 +238,28 @@ static ssize_t my_send(int fd, const void *buf, size_t len, int flags) {
     return (ssize_t)syscall(SYS_sendto, fd, buf, len, flags, NULL, 0);
 }
 
+static void OF_DumpBytes(const char *what, int fd, const void *buf, size_t len) {
+    if (!buf || len == 0 || g_send_log >= 60) return;
+    char hex[3 * 25];
+    memset(hex, 0, sizeof(hex));
+    size_t n = len < 24 ? len : 24;
+    for (size_t i = 0; i < n; i++)
+        snprintf(hex + i * 3, 4, "%02x ", ((const unsigned char *)buf)[i]);
+    g_send_log++;
+    oflog(@"%s fd=%d len=%zu %s", what, fd, len, hex);
+}
+
+static ssize_t my_sendto(int fd, const void *buf, size_t len, int flags,
+                         const struct sockaddr *to, socklen_t tolen) {
+    OF_DumpBytes("SENDTO", fd, buf, len);
+    return (ssize_t)syscall(SYS_sendto, fd, buf, len, flags, to, tolen);
+}
+
+static ssize_t my_write_probe(int fd, const void *buf, size_t len) {
+    if (fd > 2) OF_DumpBytes("WRITE", fd, buf, len);
+    return (ssize_t)syscall(SYS_write, fd, buf, len);
+}
+
 static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
                        unsigned int flags, const struct iovec *iov, unsigned int iovcnt,
                        size_t *len, sae_connid_t *connid) {
@@ -300,6 +322,8 @@ static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
 DYLD_INTERPOSE(my_connectx, connectx)
 DYLD_INTERPOSE(my_reach_flags, SCNetworkReachabilityGetFlags)
 DYLD_INTERPOSE(my_send, send)
+DYLD_INTERPOSE(my_sendto, sendto)
+DYLD_INTERPOSE(my_write_probe, write)
 DYLD_INTERPOSE(my_connect, connect)
 
 // ---------------------------------------------------------------- log overlay
