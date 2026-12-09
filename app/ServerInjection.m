@@ -72,6 +72,7 @@ static volatile int g_conn_log = 0;
 
 // ---- iOS tombstone: flush player state before suspension ----
 static volatile int g_flush_busy = 0;
+static volatile int g_failfast = 0;
 static void *g_py = NULL;
 static int (*g_py_run)(const char *) = NULL;
 static void *(*g_gil_ensure)(void) = NULL;
@@ -148,6 +149,12 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     int port = ntohs(sin.sin_port);
 
     int is_loop = (ip == 0x7F000001u);
+    if (ip == 0x7F000001u && port == 80) {
+        g_failfast++;
+        errno = ECONNREFUSED;
+        return -1;
+    }
+
     if ((ip == OF_DISPATCH_IP && (port == 80 || port == 443)) ||
         (ip == OF_CHECK_IP && port == 80) ||
         (is_loop && (port == 80 || port == 443))) {
@@ -173,7 +180,7 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     }
     return (int)syscall(SYS_connect, fd, addr, len);
 }
-// DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)  // disabled: unused, breaks other lookups
+DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)
 // Network.framework uses connectx() instead of connect(); intercept it too so the
 // hard-coded dispatch host still lands on our local mock.
 // Capture whatever the engine writes to stdout/stderr (Unity log, YooAsset errors).
@@ -599,8 +606,8 @@ static void *MonitorThread(void *arg) {
         sleep(2);
         tick++;
         @autoreleasepool {
-            oflog(@"stats dns_game=%d dns_block=%d conn_redir=%d",
-                  g_hit_game, g_hit_block, g_conn_redir);
+            oflog(@"stats dns_game=%d dns_block=%d conn_redir=%d failfast=%d",
+                  g_hit_game, g_hit_block, g_conn_redir, g_failfast);
 
 
             SampleMainThread();
