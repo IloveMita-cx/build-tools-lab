@@ -205,9 +205,9 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
         return (int)syscall(SYS_connect, fd, (struct sockaddr *)&redir, sizeof(redir));
     }
 
-    if (g_conn_log < 60) {
+    if (g_conn_log < 120) {
         g_conn_log++;
-        oflog(@"CONN passthru %d.%d.%d.%d:%d",
+        oflog(@"CONN open %d.%d.%d.%d:%d",
               (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF), port);
     }
     return (int)syscall(SYS_connect, fd, addr, len);
@@ -222,6 +222,20 @@ static ssize_t my_write(int fd, const void *buf, size_t n) {
         (void)syscall(SYS_write, g_cap_fd, buf, n);
     }
     return (ssize_t)syscall(SYS_write, fd, buf, n);
+}
+
+static volatile int g_send_log = 0;
+static ssize_t my_send(int fd, const void *buf, size_t len, int flags) {
+    if (buf && len > 0 && g_send_log < 40) {
+        char hex[3 * 25];
+        memset(hex, 0, sizeof(hex));
+        size_t n = len < 24 ? len : 24;
+        for (size_t i = 0; i < n; i++)
+            snprintf(hex + i * 3, 4, "%02x ", ((const unsigned char *)buf)[i]);
+        g_send_log++;
+        oflog(@"SEND fd=%d len=%zu %s", fd, len, hex);
+    }
+    return (ssize_t)syscall(SYS_sendto, fd, buf, len, flags, NULL, 0);
 }
 
 static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
@@ -285,6 +299,7 @@ static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
 
 DYLD_INTERPOSE(my_connectx, connectx)
 DYLD_INTERPOSE(my_reach_flags, SCNetworkReachabilityGetFlags)
+DYLD_INTERPOSE(my_send, send)
 DYLD_INTERPOSE(my_connect, connect)
 
 // ---------------------------------------------------------------- log overlay
