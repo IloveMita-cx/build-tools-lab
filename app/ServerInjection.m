@@ -212,7 +212,7 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     }
     return (int)syscall(SYS_connect, fd, addr, len);
 }
-DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)
+// DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)  // off: it also broke the gate hostname lookup
 // Network.framework uses connectx() instead of connect(); intercept it too so the
 // hard-coded dispatch host still lands on our local mock.
 // Capture whatever the engine writes to stdout/stderr (Unity log, YooAsset errors).
