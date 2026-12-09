@@ -76,6 +76,7 @@ static volatile int g_conn_log = 0;
 static volatile int g_flush_busy = 0;
 static volatile int g_failfast = 0;
 static volatile int g_reach_fake = 0;
+static volatile int g_gate_redir = 0;
 static void *g_py = NULL;
 static int (*g_py_run)(const char *) = NULL;
 static void *(*g_gil_ensure)(void) = NULL;
@@ -141,6 +142,8 @@ static int my_getaddrinfo(const char *node, const char *service,
 // with a raw syscall so we never recurse into ourselves.
 #define OF_DISPATCH_IP 0x0E67E371u   /* 14.103.227.113 dispatch */
 #define OF_CHECK_IP    0x08080808u   /* 8.8.8.8 connectivity probe */
+#define OF_GATE_PORT   4155          /* real gate port the client dials */
+#define OF_LOCAL_GATE  11001         /* our local gate */
 
 // Always report "reachable" so SDKs stop short-circuiting on their own
 // reachability probe (the dead CDN host makes them think we are offline).
@@ -164,6 +167,20 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     int port = ntohs(sin.sin_port);
 
     int is_loop = (ip == 0x7F000001u);
+    if (port == OF_GATE_PORT) {
+        struct sockaddr_in redir;
+        memset(&redir, 0, sizeof(redir));
+        redir.sin_len = (uint8_t)sizeof(redir);
+        redir.sin_family = AF_INET;
+        redir.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        redir.sin_port = htons(OF_LOCAL_GATE);
+        g_gate_redir++;
+        oflog(@"GATE redirect %d.%d.%d.%d:%d -> 127.0.0.1:%d",
+              (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF),
+              port, OF_LOCAL_GATE);
+        return (int)syscall(SYS_connect, fd, (struct sockaddr *)&redir, sizeof(redir));
+    }
+
     if (ip == 0x7F000001u && port == 80) {
         g_failfast++;
         errno = ECONNREFUSED;
@@ -217,6 +234,23 @@ static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
         int port = ntohs(sin.sin_port);
 
         int is_loop = (ip == 0x7F000001u);
+
+        if (port == OF_GATE_PORT) {
+            struct sockaddr_in redir;
+            memset(&redir, 0, sizeof(redir));
+            redir.sin_len = (uint8_t)sizeof(redir);
+            redir.sin_family = AF_INET;
+            redir.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            redir.sin_port = htons(OF_LOCAL_GATE);
+            g_gate_redir++;
+            oflog(@"GATEX redirect %d.%d.%d.%d:%d -> 127.0.0.1:%d",
+                  (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF),
+                  port, OF_LOCAL_GATE);
+            int rc = (int)syscall(SYS_connect, fd, (struct sockaddr *)&redir, sizeof(redir));
+            if (connid) *connid = 1;
+            return rc;
+        }
+
     if ((ip == OF_DISPATCH_IP && (port == 80 || port == 443)) ||
         (ip == OF_CHECK_IP && port == 80) ||
         (is_loop && (port == 80 || port == 443))) {
@@ -622,8 +656,8 @@ static void *MonitorThread(void *arg) {
         sleep(2);
         tick++;
         @autoreleasepool {
-            oflog(@"stats dns_game=%d dns_block=%d conn_redir=%d failfast=%d reach=%d",
-                  g_hit_game, g_hit_block, g_conn_redir, g_failfast, g_reach_fake);
+            oflog(@"stats dns_game=%d dns_block=%d conn_redir=%d failfast=%d reach=%d gate=%d",
+                  g_hit_game, g_hit_block, g_conn_redir, g_failfast, g_reach_fake, g_gate_redir);
 
 
             SampleMainThread();
