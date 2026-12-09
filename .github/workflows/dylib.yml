@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           clang -target arm64-apple-ios15.6 -isysroot "$PWD/iPhoneOS15.6.sdk" -fuse-ld=lld \
             -fobjc-arc -O2 -dynamiclib \
-            -framework Foundation -framework UIKit -framework CoreGraphics \
+            -framework Foundation -framework UIKit -framework CoreGraphics -framework SystemConfiguration \
             -install_name "@rpath/libofhost.dylib" \
             app/ServerInjection.m -o libofhost.dylib
           file libofhost.dylib
