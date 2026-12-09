@@ -474,24 +474,32 @@ static void SuppressATT(void) {
 
 static void OF_FlushState(const char *why) {
     @autoreleasepool {
+        // 1) sentinel: the server's asyncio loop picks this up within 1s.
+        //    A tiny file write, safe on the main thread.
         NSString *dir = NSTemporaryDirectory();
         NSString *path = [dir stringByAppendingPathComponent:@"ofhost_flush.now"];
         NSError *err = nil;
         BOOL ok = [@"1" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&err];
         oflog(@"FLUSH[%s] sentinel=%s", why, ok ? "ok" : "fail");
 
-        if (g_py && g_py_run && g_gil_ensure && g_gil_release) {
-            void *st = g_gil_ensure();
-            if (st) {
-                g_py_run("try:\n"
-                         "    import ofhost_flush as _of\n"
-                         "    _of.flush()\n"
-                         "except Exception:\n"
-                         "    pass\n");
-                g_gil_release(st);
+        // 2) best-effort direct flush, but NEVER on the main thread: taking the
+        //    GIL there could block and trip the iOS watchdog (0x8badf00d).
+        char *tag = strdup(why ? why : "?");
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            if (g_py && g_py_run && g_gil_ensure && g_gil_release) {
+                void *st = g_gil_ensure();
+                if (st) {
+                    g_py_run("try:\n"
+                             "    import ofhost_flush as _of\n"
+                             "    _of.flush()\n"
+                             "except Exception:\n"
+                             "    pass\n");
+                    g_gil_release(st);
+                }
+                oflog(@"FLUSH[%s] direct done", tag);
             }
-            oflog(@"FLUSH[%s] direct done", why);
-        }
+            free(tag);
+        });
     }
 }
 
