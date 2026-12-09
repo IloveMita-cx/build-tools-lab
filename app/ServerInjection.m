@@ -73,6 +73,7 @@ static volatile int g_conn_log = 0;
 // ---- iOS tombstone: flush player state before suspension ----
 static volatile int g_flush_busy = 0;
 static volatile int g_failfast = 0;
+static volatile int g_reach_fake = 0;
 static void *g_py = NULL;
 static int (*g_py_run)(const char *) = NULL;
 static void *(*g_gil_ensure)(void) = NULL;
@@ -138,6 +139,18 @@ static int my_getaddrinfo(const char *node, const char *service,
 // with a raw syscall so we never recurse into ourselves.
 #define OF_DISPATCH_IP 0x0E67E371u   /* 14.103.227.113 dispatch */
 #define OF_CHECK_IP    0x08080808u   /* 8.8.8.8 connectivity probe */
+
+// Always report "reachable" so SDKs stop short-circuiting on their own
+// reachability probe (the dead CDN host makes them think we are offline).
+static Boolean my_reach_flags(SCNetworkReachabilityRef target, SCNetworkReachabilityFlags *flags) {
+    if (flags) {
+        *flags = (SCNetworkReachabilityFlags)(1u << 1)    /* Reachable */
+               | (SCNetworkReachabilityFlags)(1u << 17)   /* IsDirect */
+               | (SCNetworkReachabilityFlags)(1u << 18);  /* IsWWAN */
+    }
+    g_reach_fake++;
+    return (Boolean)1;
+}
 
 static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     if (!addr || addr->sa_family != AF_INET)
@@ -235,6 +248,7 @@ static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
 }
 
 DYLD_INTERPOSE(my_connectx, connectx)
+DYLD_INTERPOSE(my_reach_flags, SCNetworkReachabilityGetFlags)
 DYLD_INTERPOSE(my_connect, connect)
 
 // ---------------------------------------------------------------- log overlay
@@ -606,8 +620,8 @@ static void *MonitorThread(void *arg) {
         sleep(2);
         tick++;
         @autoreleasepool {
-            oflog(@"stats dns_game=%d dns_block=%d conn_redir=%d failfast=%d",
-                  g_hit_game, g_hit_block, g_conn_redir, g_failfast);
+            oflog(@"stats dns_game=%d dns_block=%d conn_redir=%d failfast=%d reach=%d",
+                  g_hit_game, g_hit_block, g_conn_redir, g_failfast, g_reach_fake);
 
 
             SampleMainThread();
