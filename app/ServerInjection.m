@@ -321,9 +321,9 @@ static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
 
 DYLD_INTERPOSE(my_connectx, connectx)
 DYLD_INTERPOSE(my_reach_flags, SCNetworkReachabilityGetFlags)
-DYLD_INTERPOSE(my_send, send)
-DYLD_INTERPOSE(my_sendto, sendto)
-DYLD_INTERPOSE(my_write_probe, write)
+// DYLD_INTERPOSE(my_send, send)  // removed: crashed the app at startup
+// DYLD_INTERPOSE(my_sendto, sendto)  // removed: crashed the app at startup
+// DYLD_INTERPOSE(my_write_probe, write)  // removed: crashed the app at startup
 DYLD_INTERPOSE(my_connect, connect)
 
 // ---------------------------------------------------------------- log overlay
