@@ -274,18 +274,6 @@ static ssize_t my_write(int fd, const void *buf, size_t n) {
 }
 
 static volatile int g_send_log = 0;
-static ssize_t my_send(int fd, const void *buf, size_t len, int flags) {
-    if (buf && len > 0 && g_send_log < 40) {
-        char hex[3 * 25];
-        memset(hex, 0, sizeof(hex));
-        size_t n = len < 24 ? len : 24;
-        for (size_t i = 0; i < n; i++)
-            snprintf(hex + i * 3, 4, "%02x ", ((const unsigned char *)buf)[i]);
-        g_send_log++;
-        oflog(@"SEND fd=%d len=%zu %s", fd, len, hex);
-    }
-    return (ssize_t)syscall(SYS_sendto, fd, buf, len, flags, NULL, 0);
-}
 
 static void OF_DumpBytes(const char *what, int fd, const void *buf, size_t len) {
     if (!buf || len == 0 || g_send_log >= 60) return;
