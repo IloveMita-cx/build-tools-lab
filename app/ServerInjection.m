@@ -179,7 +179,7 @@ static ssize_t my_send(int fd, const void *buf, size_t len, int flags) {
             r->len = len;
             memcpy(r->head, buf, len < 20 ? len : 20);
             r->ra0 = __builtin_return_address(0);
-            r->ra1 = __builtin_return_address(1);
+            r->ra1 = 0;  // ra1 dropped: undefined without frame pointers
             g_ring_w = w + 1;
         }
     }
