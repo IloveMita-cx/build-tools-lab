@@ -250,7 +250,7 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
                 if (dladdr(ra1, &d1) && d1.dli_sname) s1 = d1.dli_sname;
                 if (dladdr(ra2, &d2) && d2.dli_sname) s2 = d2.dli_sname;
                 if (dladdr(ra3, &d3) && d3.dli_sname) s3 = d3.dli_sname;
-                oflog(@"GATESTACK %p(%s) <- %p(%s) <- %p(%s) <- %p(%s)",
+                oflog(@"GATESTACK fbase=%p %p(%s) <- %p(%s) <- %p(%s) <- %p(%s)", (void *)d0.dli_fbase,
                       ra0, s0, ra1, s1, ra2, s2, ra3, s3);
             }
         oflog(@"GATE redirect %d.%d.%d.%d:%d -> 127.0.0.1:%d",
@@ -788,6 +788,14 @@ static void *MonitorThread(void *arg) {
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
                 int unity = 0, metal = 0, python = 0, il2cpp = 0;
+                uintptr_t ufBase = 0;
+                for (uint32_t k = 0; k < n; k++) {
+                    const char *nm2 = _dyld_get_image_name(k);
+                    if (nm2 && strstr(nm2, "UnityFramework")) {
+                        ufBase = (uintptr_t)_dyld_get_image_header(k);
+                        break;
+                    }
+                }
                 for (uint32_t i = 0; i < n; i++) {
                     const char *nm = _dyld_get_image_name(i);
                     if (!nm) continue;
@@ -796,8 +804,8 @@ static void *MonitorThread(void *arg) {
                     if (strstr(nm, "Python")) python = 1;
                     if (strstr(nm, "il2cpp") || strstr(nm, "GameAssembly")) il2cpp = 1;
                 }
-                oflog(@"images=%u unity=%d metal=%d python=%d il2cpp=%d",
-                      (unsigned)n, unity, metal, python, il2cpp);
+                oflog(@"images=%u unity=%d metal=%d python=%d il2cpp=%d UFBASE=0x%lx",
+                      (unsigned)n, unity, metal, python, il2cpp, (unsigned long)ufBase);
             }
         }
     }
