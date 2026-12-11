@@ -76,6 +76,7 @@ static volatile int g_conn_log = 0;
 static volatile int g_flush_busy = 0;
 static volatile int g_failfast = 0;
 static volatile int g_reach_fake = 0;
+static volatile int g_stack_log = 0;
 static volatile int g_gate_redir = 0;
 static void *g_py = NULL;
 static int (*g_py_run)(const char *) = NULL;
@@ -237,6 +238,21 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
         redir.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         redir.sin_port = htons(OF_LOCAL_GATE);
         g_gate_redir++;
+            if (g_stack_log < 6) {
+                g_stack_log++;
+                void *ra0 = __builtin_return_address(0);
+                void *ra1 = __builtin_return_address(1);
+                void *ra2 = __builtin_return_address(2);
+                void *ra3 = __builtin_return_address(3);
+                Dl_info d0, d1, d2, d3;
+                const char *s0 = "?", *s1 = "?", *s2 = "?", *s3 = "?";
+                if (dladdr(ra0, &d0) && d0.dli_sname) s0 = d0.dli_sname;
+                if (dladdr(ra1, &d1) && d1.dli_sname) s1 = d1.dli_sname;
+                if (dladdr(ra2, &d2) && d2.dli_sname) s2 = d2.dli_sname;
+                if (dladdr(ra3, &d3) && d3.dli_sname) s3 = d3.dli_sname;
+                oflog(@"GATESTACK %p(%s) <- %p(%s) <- %p(%s) <- %p(%s)",
+                      ra0, s0, ra1, s1, ra2, s2, ra3, s3);
+            }
         oflog(@"GATE redirect %d.%d.%d.%d:%d -> 127.0.0.1:%d",
               (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF),
               port, OF_LOCAL_GATE);
@@ -372,8 +388,8 @@ static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
 DYLD_INTERPOSE(my_connectx, connectx)
 DYLD_INTERPOSE(my_reach_flags, SCNetworkReachabilityGetFlags)
 DYLD_INTERPOSE(my_send, send)
-DYLD_INTERPOSE(my_sendto_hook, sendto)
-DYLD_INTERPOSE(my_write_hook, write)
+// DYLD_INTERPOSE(my_sendto_hook, sendto)  // crashes at startup
+// DYLD_INTERPOSE(my_write_hook, write)  // crashes at startup
 // DYLD_INTERPOSE(my_sendto, sendto)  // removed: crashed the app at startup
 // DYLD_INTERPOSE(my_write_probe, write)  // removed: crashed the app at startup
 DYLD_INTERPOSE(my_connect, connect)
