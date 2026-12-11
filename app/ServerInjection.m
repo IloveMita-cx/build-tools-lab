@@ -250,7 +250,16 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
                 if (dladdr(ra1, &d1) && d1.dli_sname) s1 = d1.dli_sname;
                 if (dladdr(ra2, &d2) && d2.dli_sname) s2 = d2.dli_sname;
                 if (dladdr(ra3, &d3) && d3.dli_sname) s3 = d3.dli_sname;
-                oflog(@"GATESTACK fbase=%p %p(%s) <- %p(%s) <- %p(%s) <- %p(%s)", (void *)d0.dli_fbase,
+                {
+                void *btbuf[16];
+                int nbt = backtrace(btbuf, 16);
+                NSMutableString *line = [NSMutableString stringWithFormat:@"OFGATEBT n=%d", nbt];
+                for (int bi = 0; bi < nbt; bi++) {
+                    [line appendFormat:@" 0x%lx", (unsigned long)(uintptr_t)btbuf[bi]];
+                }
+                oflog(@"%@", line);
+            }
+            if (0) oflog(@"GATESTACK fbase=%p %p(%s) <- %p(%s) <- %p(%s) <- %p(%s)", (void *)d0.dli_fbase,
                       ra0, s0, ra1, s1, ra2, s2, ra3, s3);
             }
         oflog(@"GATE redirect %d.%d.%d.%d:%d -> 127.0.0.1:%d",
