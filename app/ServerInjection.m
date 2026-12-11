@@ -170,20 +170,33 @@ static OFSendRec g_ring[OF_RING];
 static volatile int g_ring_w = 0;
 static volatile int g_ring_r = 0;
 
+static void OF_RingPush(int fd, const void *buf, size_t len, void *ra) {
+    if (!buf || len < 8 || len > 512) return;
+    int w = g_ring_w;
+    if (w - g_ring_r >= OF_RING) return;
+    OFSendRec *r = &g_ring[w & (OF_RING - 1)];
+    r->fd = fd;
+    r->len = len;
+    memcpy(r->head, buf, len < 20 ? len : 20);
+    r->ra0 = ra;
+    r->ra1 = 0;
+    g_ring_w = w + 1;
+}
+
 static ssize_t my_send(int fd, const void *buf, size_t len, int flags) {
-    if (buf && len >= 8 && len <= 256) {
-        int w = g_ring_w;
-        if (w - g_ring_r < OF_RING) {
-            OFSendRec *r = &g_ring[w & (OF_RING - 1)];
-            r->fd = fd;
-            r->len = len;
-            memcpy(r->head, buf, len < 20 ? len : 20);
-            r->ra0 = __builtin_return_address(0);
-            r->ra1 = 0;  // ra1 dropped: undefined without frame pointers
-            g_ring_w = w + 1;
-        }
-    }
+    OF_RingPush(fd, buf, len, __builtin_return_address(0));
     return (ssize_t)syscall(SYS_sendto, fd, buf, len, flags, NULL, 0);
+}
+
+static ssize_t my_sendto_hook(int fd, const void *buf, size_t len, int flags,
+                              const void *addr, unsigned int addrlen) {
+    OF_RingPush(fd, buf, len, __builtin_return_address(0));
+    return (ssize_t)syscall(SYS_sendto, fd, buf, len, flags, addr, addrlen);
+}
+
+static ssize_t my_write_hook(int fd, const void *buf, size_t n) {
+    if (fd > 2) OF_RingPush(fd, buf, n, __builtin_return_address(0));
+    return (ssize_t)syscall(SYS_write, fd, buf, n);
 }
 
 static void OF_DrainSendRing(void) {
@@ -359,6 +372,8 @@ static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
 DYLD_INTERPOSE(my_connectx, connectx)
 DYLD_INTERPOSE(my_reach_flags, SCNetworkReachabilityGetFlags)
 DYLD_INTERPOSE(my_send, send)
+DYLD_INTERPOSE(my_sendto_hook, sendto)
+DYLD_INTERPOSE(my_write_hook, write)
 // DYLD_INTERPOSE(my_sendto, sendto)  // removed: crashed the app at startup
 // DYLD_INTERPOSE(my_write_probe, write)  // removed: crashed the app at startup
 DYLD_INTERPOSE(my_connect, connect)
