@@ -157,6 +157,55 @@ static Boolean my_reach_flags(SCNetworkReachabilityRef target, SCNetworkReachabi
     return (Boolean)1;
 }
 
+// ---- runtime capture of whoever sends the gateway handshake ----
+#define OF_RING 64
+typedef struct {
+    int fd;
+    size_t len;
+    unsigned char head[20];
+    void *ra0;
+    void *ra1;
+} OFSendRec;
+static OFSendRec g_ring[OF_RING];
+static volatile int g_ring_w = 0;
+static volatile int g_ring_r = 0;
+
+static ssize_t my_send(int fd, const void *buf, size_t len, int flags) {
+    if (buf && len >= 8 && len <= 256) {
+        int w = g_ring_w;
+        if (w - g_ring_r < OF_RING) {
+            OFSendRec *r = &g_ring[w & (OF_RING - 1)];
+            r->fd = fd;
+            r->len = len;
+            memcpy(r->head, buf, len < 20 ? len : 20);
+            r->ra0 = __builtin_return_address(0);
+            r->ra1 = __builtin_return_address(1);
+            g_ring_w = w + 1;
+        }
+    }
+    return (ssize_t)syscall(SYS_sendto, fd, buf, len, flags, NULL, 0);
+}
+
+static void OF_DrainSendRing(void) {
+    while (g_ring_r != g_ring_w) {
+        int idx = g_ring_r & (OF_RING - 1);
+        OFSendRec *r = &g_ring[idx];
+        char hex[3 * 21];
+        memset(hex, 0, sizeof(hex));
+        size_t n = r->len < 20 ? r->len : 20;
+        for (size_t i = 0; i < n; i++) snprintf(hex + i * 3, 4, "%02x ", r->head[i]);
+
+        Dl_info i0, i1;
+        const char *s0 = "?", *s1 = "?";
+        if (dladdr(r->ra0, &i0) && i0.dli_sname) s0 = i0.dli_sname;
+        if (dladdr(r->ra1, &i1) && i1.dli_sname) s1 = i1.dli_sname;
+
+        oflog(@"SENDREC fd=%d len=%zu %s ra0=%p(%s) ra1=%p(%s)",
+              r->fd, r->len, hex, r->ra0, s0, r->ra1, s1);
+        g_ring_r = g_ring_r + 1;
+    }
+}
+
 static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     if (!addr || addr->sa_family != AF_INET)
         return (int)syscall(SYS_connect, fd, addr, len);
@@ -321,7 +370,7 @@ static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
 
 DYLD_INTERPOSE(my_connectx, connectx)
 DYLD_INTERPOSE(my_reach_flags, SCNetworkReachabilityGetFlags)
-// DYLD_INTERPOSE(my_send, send)  // removed: crashed the app at startup
+DYLD_INTERPOSE(my_send, send)
 // DYLD_INTERPOSE(my_sendto, sendto)  // removed: crashed the app at startup
 // DYLD_INTERPOSE(my_write_probe, write)  // removed: crashed the app at startup
 DYLD_INTERPOSE(my_connect, connect)
@@ -714,7 +763,8 @@ static void *MonitorThread(void *arg) {
                   g_hit_game, g_hit_block, g_conn_redir, g_failfast, g_reach_fake, g_gate_redir);
 
 
-            SampleMainThread();
+            OF_DrainSendRing();
+    SampleMainThread();
             if (tick >= 2 && tick <= 8) SampleAllThreads();
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
