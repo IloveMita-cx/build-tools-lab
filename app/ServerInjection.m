@@ -105,43 +105,38 @@ static int HostKind(const char *h) {
 // everything else fails fast (EAI_NONAME) instead of spinning.
 static int my_getaddrinfo(const char *node, const char *service,
                           const struct addrinfo *hints, struct addrinfo **res) {
+    typedef int (*of_gai_fn)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
+    static of_gai_fn real_gai = NULL;
+    if (!real_gai) real_gai = (of_gai_fn)dlsym(RTLD_NEXT, "getaddrinfo");
     if (!node || !res) return EAI_NONAME;
 
     int match = (strstr(node, "inutan.com") != NULL) ||
                 (strstr(node, "cloudfront.net") != NULL) ||
                 (strstr(node, "bdurl.net") != NULL) ||
                 (strstr(node, "oceanengine.com") != NULL);
-    if (!match) {
-        typedef int (*of_gai_fn)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
-        static of_gai_fn real_gai = NULL;
-        if (!real_gai) real_gai = (of_gai_fn)dlsym(RTLD_NEXT, "getaddrinfo");
+
+    if (!match || !real_gai) {
         if (real_gai) { g_hit_block++; return real_gai(node, service, hints, res); }
         return EAI_NONAME;
     }
 
-    struct addrinfo *ai = (struct addrinfo *)calloc(1, sizeof(struct addrinfo));
-    struct sockaddr_in *sin = (struct sockaddr_in *)calloc(1, sizeof(struct sockaddr_in));
-    if (!ai || !sin) { if (ai) free(ai); if (sin) free(sin); return EAI_MEMORY; }
+    // Resolve via the system so freeaddrinfo() stays valid, then point it at loopback.
+    int rc = real_gai("127.0.0.1", service ? service : "80", hints, res);
+    if (rc != 0) return rc;
 
-    int port = 80;
-    if (service) { int v = atoi(service); if (v > 0) port = v; }
-
-    sin->sin_len = (uint8_t)sizeof(struct sockaddr_in);
-    sin->sin_family = AF_INET;
-    sin->sin_port = htons((uint16_t)port);
-    sin->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-
-    ai->ai_flags = 0;
-    ai->ai_family = AF_INET;
-    ai->ai_socktype = hints ? hints->ai_socktype : SOCK_STREAM;
-    ai->ai_protocol = hints ? hints->ai_protocol : 0;
-    ai->ai_addrlen = sizeof(struct sockaddr_in);
-    ai->ai_addr = (struct sockaddr *)sin;
-    ai->ai_canonname = NULL;
-    ai->ai_next = NULL;
+    for (struct addrinfo *ai = *res; ai != NULL; ai = ai->ai_next) {
+        if (ai->ai_family == AF_INET) {
+            struct sockaddr_in *sin = (struct sockaddr_in *)ai->ai_addr;
+            sin->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            if (!service) sin->sin_port = htons(80);
+        } else if (ai->ai_family == AF_INET6) {
+            struct sockaddr_in6 *s6 = (struct sockaddr_in6 *)ai->ai_addr;
+            s6->sin6_addr = in6addr_loopback;
+            if (!service) s6->sin6_port = htons(80);
+        }
+    }
 
     g_hit_game++;
-    *res = ai;
     return 0;
 }
 
