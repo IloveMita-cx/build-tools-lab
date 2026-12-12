@@ -3,6 +3,7 @@
 //  2. redirects the client's official hostnames to 127.0.0.1 and port 80 -> 18881
 //  3. shows an on-screen log overlay until the gateway is up (or a tap)
 #import <Foundation/Foundation.h>
+#include <notify.h>
 #import <UIKit/UIKit.h>
 #include <execinfo.h>
 #import <objc/runtime.h>
@@ -298,7 +299,7 @@ static volatile int   g_ql_hooks = 0;
 
 static void (*g_ql_orig_onDeviceId)(void *, void *) = NULL;
 static void (*g_ql_orig_onDeviceIdfa)(void *, void *) = NULL;
-static void (*g_ql_orig_onInitSuccess)(void *) = NULL;
+static void *g_ql_init_method = NULL;   // MethodInfo*, used with il2cpp_runtime_invoke
 
 static void my_OnDeviceId(void *self, void *arg) {
     if (!g_ql_self) {
@@ -370,8 +371,8 @@ static void OF_HookQuickListener(void) {
             oflog(@"QL hooked onDeviceIdfa orig=%p", g_ql_orig_onDeviceIdfa);
     }
     if (mInitOk) {
-        g_ql_orig_onInitSuccess = *(void (**)(void *))mInitOk;   // slot 0 = methodPointer
-        oflog(@"QL onInitSuccess slot=%p", g_ql_orig_onInitSuccess);
+        g_ql_init_method = mInitOk;
+        oflog(@"QL onInitSuccess methodInfo=%p", mInitOk);
     }
     if (mDev || mDevf) g_ql_hooks = 1;
 }
@@ -379,12 +380,17 @@ static void OF_HookQuickListener(void) {
 static void OF_FireQuickListener(void) {
     if (g_ql_done) return;
     if (!g_ql_self) return;
-    if (!g_ql_orig_onInitSuccess) return;
+    if (!g_ql_init_method) return;
 
-    oflog(@"QL firing onInitSuccess on live instance %p", (void *)g_ql_self);
+    typedef void *(*of_runtime_invoke_fn)(void *, void *, void **, void **);
+    of_runtime_invoke_fn invoke = (of_runtime_invoke_fn)dlsym(RTLD_DEFAULT, "il2cpp_runtime_invoke");
+    if (!invoke) { oflog(@"QL runtime_invoke missing"); return; }
+
+    oflog(@"QL firing onInitSuccess(live=%p method=%p)", (void *)g_ql_self, g_ql_init_method);
     g_ql_done = 1;
-    g_ql_orig_onInitSuccess((void *)g_ql_self);
-    oflog(@"QL fired (returned)");
+    void *exc = NULL;
+    invoke(g_ql_init_method, (void *)g_ql_self, NULL, &exc);
+    oflog(@"QL fired (returned) exc=%p", exc);
 }
 
 static void OF_TryInvokeQuickListener(void) {
@@ -1633,6 +1639,43 @@ static void OF_InstallExtraFlushTriggers(void) {
     oflog(@"extra flush triggers installed");
 }
 
+// ---- screen-off / lock: flush immediately (lock can suspend us before background) ----
+static void OF_InstallScreenOffFlush(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    NSOperationQueue *mq = [NSOperationQueue mainQueue];
+
+    [nc addObserverForName:UIApplicationProtectedDataWillBecomeUnavailableNotification
+                    object:nil queue:mq
+                usingBlock:^(NSNotification *n) {
+        oflog(@"FLUSH trigger: protected-data-unavailable (lock)");
+        OF_FlushState("lock");
+    }];
+
+    int token = 0;
+    notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &token,
+                             dispatch_get_main_queue(), ^(int t) {
+        uint64_t state = 0;
+        notify_get_state(t, &state);
+        oflog(@"FLUSH trigger: screen-blanked state=%llu", (unsigned long long)state);
+        if (state != 0) OF_FlushState("screen-off");
+    });
+
+    int token2 = 0;
+    notify_register_dispatch("com.apple.springboard.lockstate", &token2,
+                             dispatch_get_main_queue(), ^(int t) {
+        uint64_t state = 0;
+        notify_get_state(t, &state);
+        oflog(@"FLUSH trigger: lockstate=%llu", (unsigned long long)state);
+        if (state != 0) OF_FlushState("locked");
+    });
+
+    oflog(@"screen-off flush installed (blanked=%d lock=%d)", token, token2);
+}
+
 static void OF_InstallFlushObservers(void) {
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     NSOperationQueue *mq = [NSOperationQueue mainQueue];
@@ -1646,6 +1689,7 @@ static void OF_InstallFlushObservers(void) {
     [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:mq
                 usingBlock:^(NSNotification *n) { oflog(@"FLUSH app active again"); }];
     oflog(@"flush observers installed");
+    OF_InstallScreenOffFlush();
 }
 
 static void WritePatchPlaceholders(void) {
