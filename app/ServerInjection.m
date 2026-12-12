@@ -55,6 +55,7 @@ static void oflog(NSString *fmt, ...) {
 static int (*g_next_getaddrinfo)(const char *, const char *, const struct addrinfo *, struct addrinfo **) = NULL;
 static int (*g_next_connect)(int, const struct sockaddr *, socklen_t) = NULL;
 static volatile int g_hit_game = 0;
+static volatile int g_sdk_invoked = 0;
 static volatile int g_hit_block = 0;
 static volatile int g_conn_redir = 0;
 
@@ -267,6 +268,71 @@ static int OF_PatchMethod(void *methodInfo, void *replacement, void **outOrig) {
     if (outOrig) *outOrig = *slot;
     *slot = replacement;
     return 1;
+}
+
+// ---- locate the QuickSDK init callback and call it ourselves ----------------
+typedef const void **(*of_domain_asms_fn)(void *, size_t *);
+typedef size_t (*of_img_class_count_fn)(void *);
+typedef void *(*of_img_class_fn)(void *, size_t);
+typedef void *(*of_class_methods_fn)(void *, void **);
+typedef const char *(*of_method_name_fn)(void *);
+typedef uint32_t (*of_method_paramcount_fn)(void *);
+typedef uint32_t (*of_method_flags_fn)(void *);
+typedef void *(*of_class_get_name_fn)(void *);
+typedef void *(*of_runtime_invoke_fn)(void *, void *, void **, void **);
+
+static void OF_FindSdkInit(void) {
+    static int tries = 0;
+    if (g_sdk_invoked) return;
+    if (++tries > 60) return;
+
+    of_domain_asms_fn asms = (of_domain_asms_fn)dlsym(RTLD_DEFAULT, "il2cpp_domain_get_assemblies");
+    of_img_class_count_fn cc = (of_img_class_count_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class_count");
+    of_img_class_fn cg = (of_img_class_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class");
+    of_class_methods_fn cm = (of_class_methods_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_methods");
+    of_method_name_fn mname = (of_method_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_name");
+    of_method_paramcount_fn mpc = (of_method_paramcount_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_param_count");
+    of_class_get_name_fn cname = (of_class_get_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_name");
+    if (!asms || !cc || !cg || !cm || !mname) return;
+
+    size_t n = 0;
+    const void **asmv = asms(NULL, &n);
+    if (!asmv || n == 0) return;
+
+    of_asm_image imgFn = (of_asm_image)dlsym(RTLD_DEFAULT, "il2cpp_assembly_get_image");
+    if (!imgFn) return;
+
+    static int reported = 0;
+    for (size_t i = 0; i < n; i++) {
+        void *img = imgFn((void *)asmv[i]);
+        if (!img) continue;
+        size_t cn2 = cc(img);
+        for (size_t j = 0; j < cn2; j++) {
+            void *k = cg(img, j);
+            if (!k) continue;
+            const char *kn = cname ? (const char *)cname(k) : NULL;
+            if (!kn) continue;
+            void *it = NULL;
+            void *m;
+            while ((m = cm(k, &it)) != NULL) {
+                const char *mn2 = mname(m);
+                if (!mn2) continue;
+                if (strcmp(mn2, "onInitSuccess") == 0 || strcmp(mn2, "OnInitSuccess") == 0) {
+                    uint32_t pc = mpc ? mpc(m) : 0;
+                    oflog(@"SDKINIT found %s.%s params=%u", kn, mn2, pc);
+                    if (!g_sdk_invoked && pc == 0) {
+                        // instance method: needs an object; log only for now
+                        g_sdk_invoked = 1;
+                    }
+                } else if (strstr(mn2, "InitSuccess") != NULL) {
+                    if (reported < 12) { reported++; oflog(@"SDKINIT alt %s.%s", kn, mn2); }
+                }
+            }
+            if (strstr(kn, "SDK") != NULL || strstr(kn, "Sdk") != NULL) {
+                if (reported < 24) { reported++; oflog(@"SDKINIT class %s", kn); }
+            }
+        }
+    }
 }
 
 static void OF_InstallIl2CppHooks(void) {
@@ -1427,6 +1493,7 @@ static void *MonitorThread(void *arg) {
             if (tick >= 5 && !g_il2cpp_ready) OF_InstallIl2CppHooks();
             if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_InstallMockProtocol(); OF_StartMock82(); OF_StartMock82v6(); OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
             if (tick == 8) OF_SelfTestLoopback();
+            if (tick >= 10 && !g_sdk_invoked) OF_FindSdkInit();
             if (tick == 14) { pthread_t t; pthread_create(&t, NULL, OF_SelfTestPorts, NULL); pthread_detach(t); }
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
