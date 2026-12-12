@@ -281,6 +281,106 @@ typedef uint32_t (*of_method_flags_fn)(void *);
 typedef void *(*of_class_get_name_fn)(void *);
 typedef void *(*of_runtime_invoke_fn)(void *, void *, void **, void **);
 
+typedef void *(*of_class_fields_fn)(void *, void **);
+typedef const char *(*of_field_name_fn)(void *);
+typedef int (*of_field_flags_fn)(void *);
+typedef void *(*of_field_type_fn)(void *);
+typedef void (*of_field_static_get_fn)(void *, void *);
+typedef void *(*of_type_get_object_fn)(void *);
+typedef void *(*of_obj_new_fn)(void *);
+typedef void *(*of_runtime_invoke_fn)(void *, void *, void **, void **);
+typedef const char *(*of_type_get_name_fn)(void *);
+
+static void OF_TryInvokeQuickListener(void) {
+    static int done = 0;
+    if (done) return;
+    done = 1;
+
+    of_class_from_name cn = (of_class_from_name)dlsym(RTLD_DEFAULT, "il2cpp_class_from_name");
+    of_class_methods_fn cm = (of_class_methods_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_methods");
+    of_method_name_fn mname = (of_method_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_name");
+    of_method_paramcount_fn mpc = (of_method_paramcount_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_param_count");
+    of_class_fields_fn cf = (of_class_fields_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_fields");
+    of_field_name_fn fname = (of_field_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_get_name");
+    of_field_flags_fn fflags = (of_field_flags_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_get_flags");
+    of_field_static_get_fn fget = (of_field_static_get_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_static_get_value");
+    of_runtime_invoke_fn invoke = (of_runtime_invoke_fn)dlsym(RTLD_DEFAULT, "il2cpp_runtime_invoke");
+    of_obj_new_fn onew = (of_obj_new_fn)dlsym(RTLD_DEFAULT, "il2cpp_object_new");
+    if (!cn || !cm || !mname || !invoke) { oflog(@"QL missing il2cpp symbols"); return; }
+
+    // find the class via the assembly walk (namespace unknown)
+    typedef const void **(*of_domain_asms_fn)(void *, size_t *);
+    of_domain_asms_fn asms = (of_domain_asms_fn)dlsym(RTLD_DEFAULT, "il2cpp_domain_get_assemblies");
+    fn_asm_image imgFn = (fn_asm_image)dlsym(RTLD_DEFAULT, "il2cpp_assembly_get_image");
+    of_img_class_count_fn cc = (of_img_class_count_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class_count");
+    of_img_class_fn cg = (of_img_class_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class");
+    of_class_get_name_fn cname = (of_class_get_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_name");
+    if (!asms || !imgFn || !cc || !cg || !cname) { oflog(@"QL walk unavailable"); return; }
+
+    size_t n = 0;
+    const void **asmv = asms(NULL, &n);
+    void *target = NULL;
+    for (size_t i = 0; i < n && !target; i++) {
+        void *img = imgFn((void *)asmv[i]);
+        if (!img) continue;
+        size_t k = cc(img);
+        for (size_t j = 0; j < k; j++) {
+            void *cls = cg(img, j);
+            if (!cls) continue;
+            const char *nm = (const char *)cname(cls);
+            if (nm && strcmp(nm, "QuickListener") == 0) { target = cls; break; }
+        }
+    }
+    if (!target) { oflog(@"QL class not found"); return; }
+
+    // which overload do we want
+    void *m0 = NULL, *m1 = NULL;
+    void *it = NULL;
+    void *m;
+    while ((m = cm(target, &it)) != NULL) {
+        const char *nm = mname(m);
+        if (!nm) continue;
+        if (strcmp(nm, "onInitSuccess") == 0) {
+            uint32_t pc = mpc ? mpc(m) : 0;
+            if (pc == 0) m0 = m;
+            else if (pc == 1) m1 = m;
+        } else {
+            oflog(@"QL method %s", nm);
+        }
+    }
+    oflog(@"QL onInitSuccess(0)=%p (1)=%p", m0, m1);
+
+    // look for a static singleton of our own type
+    void *inst = NULL;
+    if (cf && fname && fflags && fget) {
+        void *fit = NULL;
+        void *f;
+        while ((f = cf(target, &fit)) != NULL) {
+            const char *fn = fname(f);
+            int fl = fflags ? fflags(f) : 0;
+            if ((fl & 0x10) == 0) continue;   // static only
+            void *val = NULL;
+            fget(f, &val);
+            oflog(@"QL static field %s = %p", fn ? fn : "?", val);
+            if (val && !inst) inst = val;
+        }
+    }
+
+    if (!inst && onew) {
+        inst = onew(target);
+        oflog(@"QL created fresh instance %p", inst);
+    }
+
+    if (m0 && inst) {
+        void *exc = NULL;
+        invoke(m0, inst, NULL, &exc);
+        oflog(@"QL invoked onInitSuccess() exc=%p", exc);
+        g_sdk_invoked = 1;
+    } else {
+        oflog(@"QL cannot invoke m0=%p inst=%p", m0, inst);
+    }
+}
+
 static void OF_FindSdkInit(void) {
     static int tries = 0;
     if (g_sdk_invoked) return;
@@ -1494,6 +1594,7 @@ static void *MonitorThread(void *arg) {
             if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_InstallMockProtocol(); OF_StartMock82(); OF_StartMock82v6(); OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
             if (tick == 8) OF_SelfTestLoopback();
             if (tick >= 10 && !g_sdk_invoked) OF_FindSdkInit();
+            if (tick == 16) OF_TryInvokeQuickListener();
             if (tick == 14) { pthread_t t; pthread_create(&t, NULL, OF_SelfTestPorts, NULL); pthread_detach(t); }
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
