@@ -317,6 +317,53 @@ static void my_OnDeviceIdfa(void *self, void *arg) {
     if (g_ql_orig_onDeviceIdfa) g_ql_orig_onDeviceIdfa(self, arg);
 }
 
+// ---- route A: catch the constructor so we learn the instance immediately ----
+static void (*g_ql_orig_ctor)(void *) = NULL;
+
+static void my_QLCtor(void *self) {
+    if (self && !g_ql_self) {
+        g_ql_self = self;
+        oflog(@"QL[R-A] captured instance via .ctor self=%p", self);
+    }
+    if (g_ql_orig_ctor) g_ql_orig_ctor(self);
+}
+
+// ---- route C: look for an existing QuickListener inside other SDK objects ----
+static void OF_RouteC_StaticScan(void *quickListenerClass, const char *className) {
+    typedef void *(*of_class_fields_fn)(void *, void **);
+    typedef const char *(*of_field_name_fn)(void *);
+    typedef int (*of_field_flags_fn)(void *);
+    typedef void (*of_field_static_get_fn)(void *, void *);
+    typedef const char *(*of_obj_class_name_fn)(void *);
+
+    of_class_fields_fn cf = (of_class_fields_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_fields");
+    of_field_name_fn fname = (of_field_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_get_name");
+    of_field_flags_fn fflags = (of_field_flags_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_get_flags");
+    of_field_static_get_fn fget = (of_field_static_get_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_static_get_value");
+    of_obj_class_name_fn ocname = (of_obj_class_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_object_get_class");
+    of_class_get_name_fn cname = (of_class_get_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_name");
+    if (!cf || !fname || !fflags || !fget || !ocname || !cname) {
+        oflog(@"QL[R-C] missing symbols cf=%p fget=%p ocname=%p", cf, fget, ocname);
+        return;
+    }
+
+    void *it = NULL, *f;
+    while ((f = cf(quickListenerClass, &it)) != NULL) {
+        int fl = fflags(f);
+        if ((fl & 0x10) == 0) continue;       // static only
+        void *val = NULL;
+        fget(f, &val);
+        if (!val) continue;
+        void *klass = ocname(val);
+        const char *kn = klass ? (const char *)cname(klass) : NULL;
+        oflog(@"QL[R-C] %s static %s -> %p (%s)", className, fname(f), val, kn ? kn : "?");
+        if (kn && strcmp(kn, "QuickListener") == 0 && !g_ql_self) {
+            g_ql_self = val;
+            oflog(@"QL[R-C] captured instance via %s.%s = %p", className, fname(f), val);
+        }
+    }
+}
+
 static void OF_HookQuickListener(void) {
     static int tries = 0;
     if (g_ql_hooks) return;
@@ -362,6 +409,19 @@ static void OF_HookQuickListener(void) {
         else if (strcmp(nm, "onInitSuccess") == 0 && pc == 0) mInitOk = m;
     }
 
+    void *mCtor = NULL;
+    {
+        void *it2 = NULL, *mm;
+        while ((mm = cm(target, &it2)) != NULL) {
+            const char *nm2 = mname(mm);
+            if (nm2 && strcmp(nm2, ".ctor") == 0) { mCtor = mm; break; }
+        }
+    }
+    if (mCtor && !g_ql_orig_ctor) {
+        if (OF_PatchMethod(mCtor, (void *)my_QLCtor, (void **)&g_ql_orig_ctor))
+            oflog(@"QL[R-A] hooked .ctor orig=%p", g_ql_orig_ctor);
+    }
+
     if (mDev) {
         if (OF_PatchMethod(mDev, (void *)my_OnDeviceId, (void **)&g_ql_orig_onDeviceId))
             oflog(@"QL hooked onDeviceId orig=%p", g_ql_orig_onDeviceId);
@@ -374,7 +434,25 @@ static void OF_HookQuickListener(void) {
         g_ql_init_method = mInitOk;
         oflog(@"QL onInitSuccess methodInfo=%p", mInitOk);
     }
-    if (mDev || mDevf) g_ql_hooks = 1;
+    // route C: scan holder classes (same assembly image) for a QuickListener object
+    const char *holders[] = { "QuickSDK", "QuickSDKManager", "SDKHandler", "QuickSDKMgr", "QuickSdk" };
+    for (size_t hi = 0; hi < sizeof(holders)/sizeof(holders[0]); hi++) {
+        for (size_t i2 = 0; i2 < n && !g_ql_self; i2++) {
+            void *img2 = imgFn((void *)asmv[i2]);
+            if (!img2) continue;
+            size_t k2 = cc(img2);
+            for (size_t j2 = 0; j2 < k2; j2++) {
+                void *cls2 = cg(img2, j2);
+                if (!cls2) continue;
+                const char *nm3 = (const char *)cname(cls2);
+                if (nm3 && strcmp(nm3, holders[hi]) == 0) {
+                    OF_RouteC_StaticScan(cls2, nm3);
+                }
+            }
+        }
+    }
+
+    if (mDev || mDevf || g_ql_orig_ctor) g_ql_hooks = 1;
 }
 
 static void OF_FireQuickListener(void) {
