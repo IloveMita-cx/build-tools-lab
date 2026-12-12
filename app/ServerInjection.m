@@ -415,11 +415,6 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
         return (int)syscall(SYS_connect, fd, (struct sockaddr *)&redir, sizeof(redir));
     }
 
-    if (ip == 0x7F000001u && port == 80) {
-        g_failfast++;
-        errno = ECONNREFUSED;
-        return -1;
-    }
 
     if ((ip == OF_DISPATCH_IP && (port == 80 || port == 443)) ||
         (ip == OF_CHECK_IP && port == 80) ||
