@@ -370,13 +370,14 @@ static volatile int g_ql_scan_done = 0;
 // ---- route D: dig into the SDKHandler singleton's instance fields ----
 static volatile void *g_sdkhandler_inst = NULL;
 
+static void OF_ScanInstanceFieldsForQL(void *obj, const char *who);
+
 // ---- safe, targeted lookup: SDKHandler -> ._instance -> instance fields -> QuickListener ----
 static void OF_LookupSDKHandler(void) {
     if (g_ql_self) return;
 
     typedef const void **(*of_asms_fn)(void *, size_t *);
-    typedef void *(*of_img_class_count_fn)(void *);
-    typedef void *(*of_img_class_fn)(void *, size_t);
+    /* of_img_class_count_fn / of_img_class_fn 已在上方定义 */
     typedef const char *(*of_class_get_name_fn)(void *);
     typedef void *(*of_class_get_field_fn)(void *, const char *);
     typedef void (*of_field_static_get_fn)(void *, void *);
