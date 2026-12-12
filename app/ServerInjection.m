@@ -431,6 +431,41 @@ static void OF_SelfTestLoopback(void) {
 // ---- proxy diagnostics + bypass ----
 #import <CFNetwork/CFProxySupport.h>
 
+// ---- make sure every URL session runs in-process and immediately ----
+static void OF_ForceForegroundSession(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+
+    Class cfg = [NSURLSessionConfiguration class];
+
+    // background configurations become ephemeral ones
+    SEL bgSel = NSSelectorFromString(@"backgroundSessionConfigurationWithIdentifier:");
+    Method bg = class_getClassMethod(cfg, bgSel);
+    if (bg) {
+        method_setImplementation(bg, imp_implementationWithBlock(^id(id self_, NSString *ident) {
+            oflog(@"SESSWZ background config '%@' -> ephemeral", ident);
+            return [NSURLSessionConfiguration ephemeralSessionConfiguration];
+        }));
+    }
+
+    Method disc = class_getInstanceMethod(cfg, @selector(setDiscretionary:));
+    if (disc) {
+        method_setImplementation(disc, imp_implementationWithBlock(^(id self_, BOOL v) {
+            if (v) oflog(@"SESSWZ discretionary suppressed");
+        }));
+    }
+
+    Method waits = class_getInstanceMethod(cfg, @selector(setWaitsForConnectivity:));
+    if (waits) {
+        method_setImplementation(waits, imp_implementationWithBlock(^(id self_, BOOL v) {
+            if (v) oflog(@"SESSWZ waitsForConnectivity suppressed");
+        }));
+    }
+
+    oflog(@"SESSWZ foreground-only installed");
+}
+
 static void OF_LogProxySettings(void) {
     CFDictionaryRef d = CFNetworkCopySystemProxySettings();
     if (!d) { oflog(@"PROXY system settings: (null)"); return; }
@@ -574,7 +609,9 @@ static void OF_SwizzleSession(void) {
     id (^block)(id, NSURLRequest *, void (^)(NSData *, NSURLResponse *, NSError *)) =
     ^id(id self_, NSURLRequest *req, void (^cb)(NSData *, NSURLResponse *, NSError *)) {
         NSString *u = [[req URL] absoluteString];
-        oflog(@"SESSWZ task %@ %@", [req HTTPMethod], u);
+        NSURLSessionConfiguration *cfg2 = [self_ configuration];
+        oflog(@"SESSWZ task %@ %@ cls=%@ disc=%d timeout=%.0f", [req HTTPMethod], u,
+              NSStringFromClass([cfg2 class]), (int)[cfg2 isDiscretionary], [cfg2 timeoutIntervalForRequest]);
 
         void (^wrapped)(NSData *, NSURLResponse *, NSError *) = ^(NSData *data, NSURLResponse *resp, NSError *err) {
             if (err) {
@@ -1263,7 +1300,7 @@ static void *MonitorThread(void *arg) {
     SampleMainThread();
             if (tick >= 2 && tick <= 8) SampleAllThreads();
             if (tick >= 5 && !g_il2cpp_ready) OF_InstallIl2CppHooks();
-            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_StartMock82(); OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
+            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_StartMock82(); OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
             if (tick == 8) OF_SelfTestLoopback();
             if (tick == 14) { pthread_t t; pthread_create(&t, NULL, OF_SelfTestPorts, NULL); pthread_detach(t); }
                             if (tick == 3 || tick == 10 || tick == 30) {
