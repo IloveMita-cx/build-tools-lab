@@ -425,8 +425,7 @@ static void OF_ScanAllStaticsForQL(void *quickListenerClass) {
     g_ql_scan_done++;
 
     typedef const void **(*of_asms_fn)(void *, size_t *);
-    typedef void *(*of_img_class_count_fn)(void *);
-    typedef void *(*of_img_class_fn)(void *, size_t);
+    /* of_img_class_count_fn / of_img_class_fn 已在上方定义，勿重复 typedef */
     typedef void *(*of_class_fields_fn)(void *, void **);
     typedef const char *(*of_field_name_fn)(void *);
     typedef int (*of_field_flags_fn)(void *);
