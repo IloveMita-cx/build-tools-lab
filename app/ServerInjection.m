@@ -480,12 +480,50 @@ static void OF_SelfTestLoopback(void) {
 
 @end
 
+static void OF_InjectProtocolClass(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+
+    Class cfgCls = [NSURLSessionConfiguration class];
+
+    // protocolClasses getter: always include ours first
+    Method getP = class_getInstanceMethod(cfgCls, @selector(protocolClasses));
+    if (getP) {
+        IMP orig = method_getImplementation(getP);
+        typedef NSArray *(*pc_fn)(id, SEL);
+        pc_fn origFn = (pc_fn)orig;
+        method_setImplementation(getP, imp_implementationWithBlock(^NSArray *(id self_) {
+            NSArray *base = origFn(self_, @selector(protocolClasses));
+            NSMutableArray *arr = [NSMutableArray arrayWithObject:[OF_MockProtocol class]];
+            for (id c in base) if (c != [OF_MockProtocol class]) [arr addObject:c];
+            return arr;
+        }));
+    }
+
+    // setProtocolClasses: keep ours in the list
+    Method setP = class_getInstanceMethod(cfgCls, @selector(setProtocolClasses:));
+    if (setP) {
+        IMP orig = method_getImplementation(setP);
+        typedef void (*sp_fn)(id, SEL, NSArray *);
+        sp_fn origFn = (sp_fn)orig;
+        method_setImplementation(setP, imp_implementationWithBlock(^(id self_, NSArray *list) {
+            NSMutableArray *arr = [NSMutableArray arrayWithObject:[OF_MockProtocol class]];
+            for (id c in list) if (c != [OF_MockProtocol class]) [arr addObject:c];
+            origFn(self_, @selector(setProtocolClasses:), arr);
+        }));
+    }
+
+    oflog(@"MOCKPROTO protocolClasses injection installed");
+}
+
 static void OF_InstallMockProtocol(void) {
     static BOOL done = NO;
     if (done) return;
     done = YES;
     BOOL ok = [NSURLProtocol registerClass:[OF_MockProtocol class]];
     oflog(@"MOCKPROTO registered=%d", (int)ok);
+    OF_InjectProtocolClass();
 }
 
 static void OF_ForceForegroundSession(void) {
