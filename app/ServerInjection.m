@@ -326,6 +326,63 @@ static void OF_InstallIl2CppHooks(void) {
     if (g_orig_WriteData || g_orig_Enqueue) g_il2cpp_ready = 1;
 }
 
+// ---- loopback:80 -> 18881 forwarder (the SDK hard-codes http on port 80) ----
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+static void *OF_Port80Worker(void *arg) {
+    int listenFd = (int)(intptr_t)arg;
+    for (;;) {
+        int c = accept(listenFd, NULL, NULL);
+        if (c < 0) { usleep(100000); continue; }
+        int up = socket(AF_INET, SOCK_STREAM, 0);
+        if (up < 0) { close(c); continue; }
+        struct sockaddr_in dst;
+        memset(&dst, 0, sizeof(dst));
+        dst.sin_len = sizeof(dst);
+        dst.sin_family = AF_INET;
+        dst.sin_port = htons(18881);
+        dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (syscall(SYS_connect, up, (struct sockaddr *)&dst, sizeof(dst)) != 0) {
+            close(up); close(c); continue;
+        }
+        // bidirectional splice
+        char buf[4096];
+        for (;;) {
+            ssize_t n = read(c, buf, sizeof(buf));
+            if (n <= 0) break;
+            ssize_t off = 0;
+            while (off < n) { ssize_t w = write(up, buf + off, n - off); if (w <= 0) break; off += w; }
+        }
+        close(up); close(c);
+    }
+    return NULL;
+}
+
+static void OF_StartPort80Forwarder(void) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) { oflog(@"PORT80 socket failed errno=%d", errno); return; }
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_len = sizeof(a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(80);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(fd, (struct sockaddr *)&a, sizeof(a)) != 0) {
+        oflog(@"PORT80 bind failed errno=%d", errno);
+        close(fd);
+        return;
+    }
+    if (listen(fd, 16) != 0) { oflog(@"PORT80 listen failed errno=%d", errno); close(fd); return; }
+    oflog(@"PORT80 forwarder listening on 127.0.0.1:80 -> 18881");
+    pthread_t th;
+    pthread_create(&th, NULL, OF_Port80Worker, (void *)(intptr_t)fd);
+    pthread_detach(th);
+}
+
 static void OF_DrainSendRing(void) {
     while (g_ring_r != g_ring_w) {
         int idx = g_ring_r & (OF_RING - 1);
@@ -932,6 +989,7 @@ static void *MonitorThread(void *arg) {
     SampleMainThread();
             if (tick >= 2 && tick <= 8) SampleAllThreads();
             if (tick >= 5 && !g_il2cpp_ready) OF_InstallIl2CppHooks();
+            if (tick == 6) OF_StartPort80Forwarder();
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
                 int unity = 0, metal = 0, python = 0, il2cpp = 0;
