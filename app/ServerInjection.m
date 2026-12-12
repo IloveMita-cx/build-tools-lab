@@ -432,6 +432,62 @@ static void OF_SelfTestLoopback(void) {
 #import <CFNetwork/CFProxySupport.h>
 
 // ---- make sure every URL session runs in-process and immediately ----
+// ---- NSURLProtocol that answers the SDK in-process (no sockets, no CFNetwork) ----
+@interface OF_MockProtocol : NSURLProtocol
+@end
+
+@implementation OF_MockProtocol
+
++ (BOOL)canInitWithRequest:(NSURLRequest *)request {
+    NSString *u = [[request URL] absoluteString];
+    if (u == nil) return NO;
+    if ([u containsString:@"127.0.0.1"] || [u containsString:@"inutan.com"]) {
+        oflog(@"MOCKPROTO can-init %@", u);
+        return YES;
+    }
+    return NO;
+}
+
++ (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request {
+    return request;
+}
+
+- (void)startLoading {
+    NSURLRequest *req = [self request];
+    NSString *u = [[req URL] absoluteString];
+    NSData *body = [req HTTPBody];
+    NSString *bodyStr = @"";
+    if ([body length] > 0) {
+        bodyStr = [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding];
+        if (!bodyStr) bodyStr = [body base64EncodedStringWithOptions:0];
+    }
+    oflog(@"MOCKPROTO %@ %@ body=%.600@", [req HTTPMethod], u, bodyStr ?: @"");
+
+    NSString *json = @"{\"resultCode\":\"0\",\"msg\":\"success\",\"data\":{}}";
+    NSData *data = [json dataUsingEncoding:NSUTF8StringEncoding];
+    NSHTTPURLResponse *resp = [[NSHTTPURLResponse alloc] initWithURL:[req URL]
+                                                        statusCode:200
+                                                       HTTPVersion:@"HTTP/1.1"
+                                                      headerFields:@{@"Content-Type": @"application/json",
+                                                                     @"Content-Length": @(data.length)}];
+    [[self client] URLProtocol:self didReceiveResponse:resp cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+    [[self client] URLProtocol:self didLoadData:data];
+    [[self client] URLProtocolDidFinishLoading:self];
+}
+
+- (void)stopLoading {
+}
+
+@end
+
+static void OF_InstallMockProtocol(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    BOOL ok = [NSURLProtocol registerClass:[OF_MockProtocol class]];
+    oflog(@"MOCKPROTO registered=%d", (int)ok);
+}
+
 static void OF_ForceForegroundSession(void) {
     static BOOL done = NO;
     if (done) return;
@@ -1331,7 +1387,7 @@ static void *MonitorThread(void *arg) {
     SampleMainThread();
             if (tick >= 2 && tick <= 8) SampleAllThreads();
             if (tick >= 5 && !g_il2cpp_ready) OF_InstallIl2CppHooks();
-            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_StartMock82(); OF_StartMock82v6(); OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
+            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_InstallMockProtocol(); OF_StartMock82(); OF_StartMock82v6(); OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
             if (tick == 8) OF_SelfTestLoopback();
             if (tick == 14) { pthread_t t; pthread_create(&t, NULL, OF_SelfTestPorts, NULL); pthread_detach(t); }
                             if (tick == 3 || tick == 10 || tick == 30) {
