@@ -370,6 +370,60 @@ static volatile int g_ql_scan_done = 0;
 // ---- route D: dig into the SDKHandler singleton's instance fields ----
 static volatile void *g_sdkhandler_inst = NULL;
 
+// ---- safe, targeted lookup: SDKHandler -> ._instance -> instance fields -> QuickListener ----
+static void OF_LookupSDKHandler(void) {
+    if (g_ql_self) return;
+
+    typedef const void **(*of_asms_fn)(void *, size_t *);
+    typedef void *(*of_img_class_count_fn)(void *);
+    typedef void *(*of_img_class_fn)(void *, size_t);
+    typedef const char *(*of_class_get_name_fn)(void *);
+    typedef void *(*of_class_get_field_fn)(void *, const char *);
+    typedef void (*of_field_static_get_fn)(void *, void *);
+
+    of_asms_fn asms = (of_asms_fn)dlsym(RTLD_DEFAULT, "il2cpp_domain_get_assemblies");
+    fn_asm_image imgFn = (fn_asm_image)dlsym(RTLD_DEFAULT, "il2cpp_assembly_get_image");
+    of_img_class_count_fn cc = (of_img_class_count_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class_count");
+    of_img_class_fn cg = (of_img_class_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class");
+    of_class_get_name_fn kname = (of_class_get_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_name");
+    of_class_get_field_fn fieldByName = (of_class_get_field_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_field_from_name");
+    of_field_static_get_fn fget = (of_field_static_get_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_static_get_value");
+    if (!asms || !imgFn || !cc || !cg || !kname || !fieldByName || !fget) {
+        oflog(@"QL[R-E] symbols missing");
+        return;
+    }
+
+    size_t n = 0;
+    const void **asmv = asms(NULL, &n);
+    if (!asmv) return;
+
+    for (size_t i = 0; i < n && !g_ql_self; i++) {
+        void *img = imgFn((void *)asmv[i]);
+        if (!img) continue;
+        size_t kc = cc(img);
+        for (size_t j = 0; j < kc && !g_ql_self; j++) {
+            void *cls = cg(img, j);
+            if (!cls) continue;
+            const char *kn = (const char *)kname(cls);
+            if (!kn || strcmp(kn, "SDKHandler") != 0) continue;
+
+            void *fInst = fieldByName(cls, "_instance");
+            if (!fInst) fInst = fieldByName(cls, "instance");
+            if (!fInst) fInst = fieldByName(cls, "Instance");
+            if (!fInst) { oflog(@"QL[R-E] SDKHandler has no _instance field"); continue; }
+
+            void *inst = NULL;
+            fget(fInst, &inst);
+            oflog(@"QL[R-E] SDKHandler._instance = %p", inst);
+            if (!inst) continue;
+
+            g_sdkhandler_inst = inst;
+            OF_ScanInstanceFieldsForQL(inst, "SDKHandler*");
+            if (g_ql_self) return;
+        }
+    }
+}
+
 static void OF_ScanInstanceFieldsForQL(void *obj, const char *who) {
     if (!obj || g_ql_self) return;
 
@@ -583,8 +637,7 @@ static void OF_HookQuickListener(void) {
 
     if (mDev || mDevf || g_ql_orig_ctor) g_ql_hooks = 1;
 
-    // 每次装上钩子后顺带全量扫一遍静态字段（监听器可能早就创建好了）
-    OF_ScanAllStaticsForQL(target);
+    // 说明：全量静态字段扫描会崩（EXC_BAD_ACCESS），改用 OF_LookupSDKHandler 定向读
 }
 
 static void OF_FireQuickListener(void) {
@@ -1945,8 +1998,8 @@ static void *MonitorThread(void *arg) {
             if (tick == 8) OF_SelfTestLoopback();
             if (tick >= 10 && !g_sdk_invoked) OF_FindSdkInit();
             if (tick >= 2) OF_HookQuickListener();
-            if (tick >= 2 && g_ql_hooks && !g_ql_self && (tick % 10 == 0)) OF_ScanAllStaticsForQL(NULL);
-            if (tick >= 3 && g_sdkhandler_inst && !g_ql_self) OF_ScanInstanceFieldsForQL((void *)g_sdkhandler_inst, "SDKHandler*");
+            if (tick >= 10 && !g_ql_self && (tick % 5 == 0)) OF_LookupSDKHandler();
+            if (tick >= 12 && g_sdkhandler_inst && !g_ql_self && (tick % 5 == 0)) OF_ScanInstanceFieldsForQL((void *)g_sdkhandler_inst, "SDKHandler*");
             if (tick >= 14) OF_FireQuickListener();
             if (tick == 14) { pthread_t t; pthread_create(&t, NULL, OF_SelfTestPorts, NULL); pthread_detach(t); }
                             if (tick == 3 || tick == 10 || tick == 30) {
