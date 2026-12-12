@@ -291,6 +291,102 @@ typedef void *(*of_obj_new_fn)(void *);
 typedef void *(*of_runtime_invoke_fn)(void *, void *, void **, void **);
 typedef const char *(*of_type_get_name_fn)(void *);
 
+// ---- grab the live QuickListener instance instead of fabricating one ----
+static volatile void *g_ql_self = NULL;
+static volatile int   g_ql_done = 0;
+static volatile int   g_ql_hooks = 0;
+
+static void (*g_ql_orig_onDeviceId)(void *, void *) = NULL;
+static void (*g_ql_orig_onDeviceIdfa)(void *, void *) = NULL;
+static void (*g_ql_orig_onInitSuccess)(void *) = NULL;
+
+static void my_OnDeviceId(void *self, void *arg) {
+    if (!g_ql_self) {
+        g_ql_self = self;
+        oflog(@"QL captured instance via onDeviceId self=%p", self);
+    }
+    if (g_ql_orig_onDeviceId) g_ql_orig_onDeviceId(self, arg);
+}
+
+static void my_OnDeviceIdfa(void *self, void *arg) {
+    if (!g_ql_self) {
+        g_ql_self = self;
+        oflog(@"QL captured instance via onDeviceIdfa self=%p", self);
+    }
+    if (g_ql_orig_onDeviceIdfa) g_ql_orig_onDeviceIdfa(self, arg);
+}
+
+static void OF_HookQuickListener(void) {
+    static int tries = 0;
+    if (g_ql_hooks) return;
+    if (++tries > 40) return;
+
+    typedef const void **(*of_asms_fn)(void *, size_t *);
+    of_asms_fn asms = (of_asms_fn)dlsym(RTLD_DEFAULT, "il2cpp_domain_get_assemblies");
+    fn_asm_image imgFn = (fn_asm_image)dlsym(RTLD_DEFAULT, "il2cpp_assembly_get_image");
+    of_img_class_count_fn cc = (of_img_class_count_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class_count");
+    of_img_class_fn cg = (of_img_class_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class");
+    of_class_get_name_fn cname = (of_class_get_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_name");
+    of_class_methods_fn cm = (of_class_methods_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_methods");
+    of_method_name_fn mname = (of_method_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_name");
+    of_method_paramcount_fn mpc = (of_method_paramcount_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_param_count");
+    if (!asms || !imgFn || !cc || !cg || !cname || !cm || !mname) return;
+
+    size_t n = 0;
+    const void **asmv = asms(NULL, &n);
+    if (!asmv) return;
+
+    void *target = NULL;
+    for (size_t i = 0; i < n && !target; i++) {
+        void *img = imgFn((void *)asmv[i]);
+        if (!img) continue;
+        size_t k = cc(img);
+        for (size_t j = 0; j < k; j++) {
+            void *cls = cg(img, j);
+            if (!cls) continue;
+            const char *nm = (const char *)cname(cls);
+            if (nm && strcmp(nm, "QuickListener") == 0) { target = cls; break; }
+        }
+    }
+    if (!target) return;
+
+    void *it = NULL, *m;
+    void *mDev = NULL, *mDevf = NULL, *mInitOk = NULL;
+    while ((m = cm(target, &it)) != NULL) {
+        const char *nm = mname(m);
+        if (!nm) continue;
+        uint32_t pc = mpc ? mpc(m) : 0;
+        if (strcmp(nm, "onDeviceId") == 0 && pc == 1) mDev = m;
+        else if (strcmp(nm, "onDeviceIdfa") == 0 && pc == 1) mDevf = m;
+        else if (strcmp(nm, "onInitSuccess") == 0 && pc == 0) mInitOk = m;
+    }
+
+    if (mDev) {
+        if (OF_PatchMethod(mDev, (void *)my_OnDeviceId, (void **)&g_ql_orig_onDeviceId))
+            oflog(@"QL hooked onDeviceId orig=%p", g_ql_orig_onDeviceId);
+    }
+    if (mDevf) {
+        if (OF_PatchMethod(mDevf, (void *)my_OnDeviceIdfa, (void **)&g_ql_orig_onDeviceIdfa))
+            oflog(@"QL hooked onDeviceIdfa orig=%p", g_ql_orig_onDeviceIdfa);
+    }
+    if (mInitOk) {
+        g_ql_orig_onInitSuccess = *(void (**)(void *))mInitOk;   // slot 0 = methodPointer
+        oflog(@"QL onInitSuccess slot=%p", g_ql_orig_onInitSuccess);
+    }
+    if (mDev || mDevf) g_ql_hooks = 1;
+}
+
+static void OF_FireQuickListener(void) {
+    if (g_ql_done) return;
+    if (!g_ql_self) return;
+    if (!g_ql_orig_onInitSuccess) return;
+
+    oflog(@"QL firing onInitSuccess on live instance %p", (void *)g_ql_self);
+    g_ql_done = 1;
+    g_ql_orig_onInitSuccess((void *)g_ql_self);
+    oflog(@"QL fired (returned)");
+}
+
 static void OF_TryInvokeQuickListener(void) {
     static int done = 0;
     if (done) return;
@@ -1594,7 +1690,8 @@ static void *MonitorThread(void *arg) {
             if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_InstallMockProtocol(); OF_StartMock82(); OF_StartMock82v6(); OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
             if (tick == 8) OF_SelfTestLoopback();
             if (tick >= 10 && !g_sdk_invoked) OF_FindSdkInit();
-            if (tick == 16) OF_TryInvokeQuickListener();
+            if (tick >= 12) OF_HookQuickListener();
+            if (tick >= 14) OF_FireQuickListener();
             if (tick == 14) { pthread_t t; pthread_create(&t, NULL, OF_SelfTestPorts, NULL); pthread_detach(t); }
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
