@@ -1648,7 +1648,7 @@ static void OF_InstallScreenOffFlush(void) {
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     NSOperationQueue *mq = [NSOperationQueue mainQueue];
 
-    [nc addObserverForName:UIApplicationProtectedDataWillBecomeUnavailableNotification
+    [nc addObserverForName:UIApplicationProtectedDataWillBecomeUnavailable
                     object:nil queue:mq
                 usingBlock:^(NSNotification *n) {
         oflog(@"FLUSH trigger: protected-data-unavailable (lock)");
