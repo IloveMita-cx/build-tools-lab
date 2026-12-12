@@ -361,6 +361,45 @@ static void *OF_Port80Worker(void *arg) {
 }
 
 // ---- rewrite dead SDK hosts to the local mock ----
+// ---- log NSURLSession traffic and failures ----
+static void OF_SwizzleSession(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+
+    Class cls = [NSURLSession class];
+    SEL sel = @selector(dataTaskWithRequest:completionHandler:);
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) { oflog(@"SESSWZ method missing"); return; }
+
+    IMP orig = method_getImplementation(m);
+    typedef NSURLSessionDataTask *(*of_dt_fn)(id, SEL, NSURLRequest *, void (^)(NSData *, NSURLResponse *, NSError *));
+    of_dt_fn origFn = (of_dt_fn)orig;
+
+    id (^block)(id, NSURLRequest *, void (^)(NSData *, NSURLResponse *, NSError *)) =
+    ^id(id self_, NSURLRequest *req, void (^cb)(NSData *, NSURLResponse *, NSError *)) {
+        NSString *u = [[req URL] absoluteString];
+        oflog(@"SESSWZ task %@ %@", [req HTTPMethod], u);
+
+        void (^wrapped)(NSData *, NSURLResponse *, NSError *) = ^(NSData *data, NSURLResponse *resp, NSError *err) {
+            if (err) {
+                oflog(@"SESSWZ error %@ code=%ld domain=%@", u, (long)[err code], [err domain]);
+            } else {
+                NSInteger code = [(NSHTTPURLResponse *)resp statusCode];
+                oflog(@"SESSWZ done %@ status=%ld bytes=%lu", u, (long)code, (unsigned long)[data length]);
+                if ([data length] > 0 && [data length] < 512) {
+                    NSString *body = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+                    if (body) oflog(@"SESSWZ body %@", body);
+                }
+            }
+            if (cb) cb(data, resp, err);
+        };
+        return origFn(self_, sel, req, wrapped);
+    };
+    method_setImplementation(m, imp_implementationWithBlock(block));
+    oflog(@"SESSWZ installed");
+}
+
 static void OF_SwizzleURL(void) {
     static BOOL done = NO;
     if (done) return;
@@ -1027,7 +1066,7 @@ static void *MonitorThread(void *arg) {
     SampleMainThread();
             if (tick >= 2 && tick <= 8) SampleAllThreads();
             if (tick >= 5 && !g_il2cpp_ready) OF_InstallIl2CppHooks();
-            if (tick == 6) { OF_SwizzleURL(); OF_StartPort80Forwarder(); }
+            if (tick == 6) { OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
                 int unity = 0, metal = 0, python = 0, il2cpp = 0;
