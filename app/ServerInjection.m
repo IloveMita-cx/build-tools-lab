@@ -408,6 +408,86 @@ static void OF_LogProxySettings(void) {
     oflog(@"PROXY system settings: %@", s);
 }
 
+// ---- minimal HTTP responder so we can see/answer the SDK request ourselves ----
+static int OF_ReadHttpBody(int fd, char *out, int cap) {
+    // read whatever is buffered; be tolerant about length
+    int total = 0;
+    char buf[2048];
+    for (;;) {
+        ssize_t n = read(fd, buf, sizeof(buf));
+        if (n <= 0) break;
+        for (ssize_t i = 0; i < n && total < cap - 1; i++) out[total++] = buf[i];
+        if (total >= cap - 1) break;
+        if ((size_t)n < sizeof(buf)) break;
+    }
+    out[total] = 0;
+    return total;
+}
+
+static void *OF_Mock82Worker(void *arg) {
+    int fd = (int)(intptr_t)arg;
+    char req[4096];
+    int n = OF_ReadHttpBody(fd, req, sizeof(req) - 1);
+    if (n > 0) {
+        NSMutableString *head = [NSMutableString string];
+        int lim = n < 300 ? n : 300;
+        for (int i = 0; i < lim; i++) [head appendFormat:@"%c", (req[i] >= 32 && req[i] < 127) ? req[i] : '.'];
+
+        // find the JSON body if present
+        NSString *body = @"";
+        char *b = strstr(req, "\r\n\r\n");
+        if (b) {
+            NSString *rest = [NSString stringWithUTF8String:b + 4];
+            if (rest) body = rest;
+        }
+        oflog(@"MOCK82 req=%d head=%@", n, head);
+        oflog(@"MOCK82 body=%.400@", body);
+    }
+
+    const char *json = "{\"resultCode\":\"0\",\"msg\":\"success\",\"data\":{}}";
+    NSMutableString *resp = [NSMutableString string];
+    [resp appendString:@"HTTP/1.1 200 OK\r\n"];
+    [resp appendString:@"Content-Type: application/json\r\n"];
+    [resp appendFormat:@"Content-Length: %lu\r\n", (unsigned long)strlen(json)];
+    [resp appendString:@"Connection: close\r\n\r\n"];
+    [resp appendString:[NSString stringWithUTF8String:json]];
+    const char *out = [resp UTF8String];
+    write(fd, out, strlen(out));
+    close(fd);
+    return NULL;
+}
+
+static void *OF_Mock82Loop(void *arg) {
+    int lfd = (int)(intptr_t)arg;
+    for (;;) {
+        int c = accept(lfd, NULL, NULL);
+        if (c < 0) { usleep(50000); continue; }
+        pthread_t th;
+        pthread_create(&th, NULL, OF_Mock82Worker, (void *)(intptr_t)c);
+        pthread_detach(th);
+    }
+    return NULL;
+}
+
+static void OF_StartMock82(void) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) { oflog(@"MOCK82 socket errno=%d", errno); return; }
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_len = sizeof(a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(18882);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(fd, (struct sockaddr *)&a, sizeof(a)) != 0) { oflog(@"MOCK82 bind errno=%d", errno); close(fd); return; }
+    if (listen(fd, 16) != 0) { oflog(@"MOCK82 listen errno=%d", errno); close(fd); return; }
+    oflog(@"MOCK82 listening on 127.0.0.1:18882");
+    pthread_t th;
+    pthread_create(&th, NULL, OF_Mock82Loop, (void *)(intptr_t)fd);
+    pthread_detach(th);
+}
+
 static void OF_KillProxy(void) {
     static BOOL done = NO;
     if (done) return;
@@ -497,7 +577,7 @@ static void OF_SwizzleURL(void) {
                 NSUInteger start = r.location + r.length;
                 NSUInteger end = sub.location + sub.length;
                 NSString *tail = [s substringFromIndex:end];
-                NSString *rewritten = [NSString stringWithFormat:@"http://127.0.0.1:18881%@", tail];
+                NSString *rewritten = [NSString stringWithFormat:@"http://127.0.0.1:18882%@", tail];
                 oflog(@"URLSWZ %@ -> %@", s, rewritten);
                 return origFn(self_, @selector(URLWithString:), rewritten);
             }
@@ -1138,7 +1218,7 @@ static void *MonitorThread(void *arg) {
     SampleMainThread();
             if (tick >= 2 && tick <= 8) SampleAllThreads();
             if (tick >= 5 && !g_il2cpp_ready) OF_InstallIl2CppHooks();
-            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
+            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_StartMock82(); OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
             if (tick == 8) OF_SelfTestLoopback();
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
