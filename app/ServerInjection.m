@@ -396,6 +396,44 @@ static void OF_SelfTestLoopback(void) {
     pthread_detach(th);
 }
 
+// ---- proxy diagnostics + bypass ----
+#import <CFNetwork/CFProxySupport.h>
+
+static void OF_LogProxySettings(void) {
+    CFDictionaryRef d = CFNetworkCopySystemProxySettings();
+    if (!d) { oflog(@"PROXY system settings: (null)"); return; }
+    NSDictionary *ns = (__bridge_transfer NSDictionary *)d;
+    NSMutableString *s = [NSMutableString string];
+    for (id k in ns) [s appendFormat:@"%@=%@ ", k, ns[k]];
+    oflog(@"PROXY system settings: %@", s);
+}
+
+static void OF_KillProxy(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+
+    // force every NSURLSessionConfiguration to have an empty proxy dictionary
+    Class cfgCls = [NSURLSessionConfiguration class];
+
+    Method setP = class_getInstanceMethod(cfgCls, @selector(setConnectionProxyDictionary:));
+    if (setP) {
+        method_setImplementation(setP, imp_implementationWithBlock(^(id self_, NSDictionary *d) {
+            oflog(@"PROXY suppressed setConnectionProxyDictionary %@", d);
+            // deliberately ignore the value
+        }));
+    }
+
+    Method getP = class_getInstanceMethod(cfgCls, @selector(connectionProxyDictionary));
+    if (getP) {
+        method_setImplementation(getP, imp_implementationWithBlock(^NSDictionary *(id self_) {
+            return @{};
+        }));
+    }
+
+    oflog(@"PROXY bypass installed");
+}
+
 static void OF_SwizzleSession(void) {
     static BOOL done = NO;
     if (done) return;
@@ -1100,7 +1138,7 @@ static void *MonitorThread(void *arg) {
     SampleMainThread();
             if (tick >= 2 && tick <= 8) SampleAllThreads();
             if (tick >= 5 && !g_il2cpp_ready) OF_InstallIl2CppHooks();
-            if (tick == 6) { OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
+            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
             if (tick == 8) OF_SelfTestLoopback();
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
