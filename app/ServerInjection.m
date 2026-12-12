@@ -362,6 +362,40 @@ static void *OF_Port80Worker(void *arg) {
 
 // ---- rewrite dead SDK hosts to the local mock ----
 // ---- log NSURLSession traffic and failures ----
+// ---- decide once and for all whether loopback HTTP works inside the sandbox ----
+static void *OF_SelfTestWorker(void *arg) {
+    (void)arg;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) { oflog(@"SELFTEST socket errno=%d", errno); return NULL; }
+    struct timeval tv = { 3, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_len = sizeof(a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(18881);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (syscall(SYS_connect, fd, (struct sockaddr *)&a, sizeof(a)) != 0) {
+        oflog(@"SELFTEST connect errno=%d", errno);
+        close(fd);
+        return NULL;
+    }
+    const char *req = "GET /gate_info HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n";
+    write(fd, req, strlen(req));
+    char buf[512];
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    if (n > 0) { buf[n] = 0; oflog(@"SELFTEST got %zd bytes: %.120s", n, buf); }
+    else { oflog(@"SELFTEST read n=%zd errno=%d", n, errno); }
+    close(fd);
+    return NULL;
+}
+
+static void OF_SelfTestLoopback(void) {
+    pthread_t th;
+    pthread_create(&th, NULL, OF_SelfTestWorker, NULL);
+    pthread_detach(th);
+}
+
 static void OF_SwizzleSession(void) {
     static BOOL done = NO;
     if (done) return;
@@ -1067,6 +1101,7 @@ static void *MonitorThread(void *arg) {
             if (tick >= 2 && tick <= 8) SampleAllThreads();
             if (tick >= 5 && !g_il2cpp_ready) OF_InstallIl2CppHooks();
             if (tick == 6) { OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
+            if (tick == 8) OF_SelfTestLoopback();
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
                 int unity = 0, metal = 0, python = 0, il2cpp = 0;
