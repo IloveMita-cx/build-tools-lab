@@ -278,19 +278,34 @@ static void OF_InstallIl2CppHooks(void) {
     fn_class_from_name cn = (fn_class_from_name)dlsym(RTLD_DEFAULT, "il2cpp_class_from_name");
     fn_method_from_name mn = (fn_method_from_name)dlsym(RTLD_DEFAULT, "il2cpp_class_get_method_from_name");
     if (!dg || !ao || !ai || !cn || !mn) {
-        if (g_il2cpp_tries == 1) oflog(@"IL2CPP symbols missing");
+        if (g_il2cpp_tries == 1)
+            oflog(@"IL2CPP diag: missing symbols dg=%p ao=%p ai=%p cn=%p mn=%p", dg, ao, ai, cn, mn);
         return;
     }
 
     void *domain = dg();
+    if (g_il2cpp_tries == 1)
+        oflog(@"IL2CPP diag: domain=%p (dlsym ok dg=%p ao=%p ai=%p cn=%p mn=%p)", domain, dg, ao, ai, cn, mn);
     if (!domain) return;
+
     void *asmImg = ao(domain, "Assembly-CSharp");
-    if (!asmImg) { if (g_il2cpp_tries % 8 == 0) oflog(@"IL2CPP Assembly-CSharp not loaded yet"); return; }
+    if (!asmImg) asmImg = ao(domain, "Assembly-CSharp.dll");
+    if (g_il2cpp_tries == 1 || g_il2cpp_tries % 10 == 0)
+        oflog(@"IL2CPP diag: assembly=%p", asmImg);
+    if (!asmImg) return;
+
     void *image = ai(asmImg);
-    if (!image) return;
+    if (!image) { if (g_il2cpp_tries % 10 == 0) oflog(@"IL2CPP diag: image null"); return; }
 
     void *tcpio = cn(image, "Inutan.Network", "TcpIO");
-    if (!tcpio) { if (g_il2cpp_tries % 8 == 0) oflog(@"IL2CPP TcpIO class not found"); return; }
+    if (g_il2cpp_tries == 1 || g_il2cpp_tries % 10 == 0)
+        oflog(@"IL2CPP diag: TcpIO=%p", tcpio);
+    if (!tcpio) {
+        // fall back: try the TcpIO under a different namespace
+        tcpio = cn(image, "", "TcpIO");
+        if (tcpio) oflog(@"IL2CPP diag: TcpIO found without namespace");
+        else return;
+    }
 
     void *mWrite = mn(tcpio, "WriteData", 3);
     if (mWrite && !g_orig_WriteData) {
