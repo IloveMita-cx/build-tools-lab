@@ -8,6 +8,7 @@ on:
       - 'app/ServerInjection.m'
       - 'app/ServerInjectionPureC.c'
       - 'tools/show_macho.py'
+      - 'dummy/main.m'
       - '.github/workflows/dylib.yml'
 
 jobs:
@@ -19,7 +20,7 @@ jobs:
       - name: toolchain
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq clang lld git
+          sudo apt-get install -y -qq clang lld git zip
           clang --version | head -2
 
       - name: iOS SDK (theos, sparse)
@@ -44,8 +45,52 @@ jobs:
           ls -lh libofhost.dylib
           python3 tools/show_macho.py libofhost.dylib
 
+      - name: build placeholder ipa (registers the bundle id with Apple)
+        run: |
+          set -euo pipefail
+          SDK="$PWD/iPhoneOS15.6.sdk"
+          rm -rf Payload && mkdir -p Payload/OfDummy.app
+          clang -target arm64-apple-ios15.6 -isysroot "$SDK" -fuse-ld=lld -fobjc-arc -O2 \
+            -framework UIKit -framework Foundation \
+            dummy/main.m -o Payload/OfDummy.app/ofdummy
+          file Payload/OfDummy.app/ofdummy
+          cat > Payload/OfDummy.app/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key><string>en</string>
+            <key>CFBundleDisplayName</key><string>OverField</string>
+            <key>CFBundleExecutable</key><string>ofdummy</string>
+            <key>CFBundleIdentifier</key><string>com.overfield.offline.chain.5M294KHA52</string>
+            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+            <key>CFBundleName</key><string>OverFieldDummy</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>1.0</string>
+            <key>CFBundleVersion</key><string>1</string>
+            <key>LSRequiresIPhoneOS</key><true/>
+            <key>MinimumOSVersion</key><string>15.6</string>
+            <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+            <key>UILaunchScreen</key><dict/>
+            <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+            <key>UISupportedInterfaceOrientations</key>
+            <array><string>UIInterfaceOrientationPortrait</string></array>
+          </dict>
+          </plist>
+          PLIST
+          rm -f dummy.ipa
+          zip -qry dummy.ipa Payload
+          ls -lh dummy.ipa
+          unzip -l dummy.ipa
+
       - uses: actions/upload-artifact@v4
         with:
           name: libofhost
           path: libofhost.dylib
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dummy_ipa
+          path: dummy.ipa
           if-no-files-found: error
