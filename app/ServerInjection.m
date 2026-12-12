@@ -367,6 +367,58 @@ static void OF_RouteC_StaticScan(void *quickListenerClass, const char *className
 // ---- scan every class's static fields for an existing QuickListener object ----
 static volatile int g_ql_scan_done = 0;
 
+// ---- route D: dig into the SDKHandler singleton's instance fields ----
+static volatile void *g_sdkhandler_inst = NULL;
+
+static void OF_ScanInstanceFieldsForQL(void *obj, const char *who) {
+    if (!obj || g_ql_self) return;
+
+    typedef void *(*of_class_of_fn)(void *);
+    typedef void *(*of_class_fields_fn)(void *, void **);
+    typedef const char *(*of_field_name_fn)(void *);
+    typedef int (*of_field_flags_fn)(void *);
+    typedef void (*of_field_get_fn)(void *, void *, void *);
+    typedef void *(*of_obj_get_class_fn)(void *);
+    typedef const char *(*of_class_get_name_fn)(void *);
+
+    of_class_of_fn oclass = (of_class_of_fn)dlsym(RTLD_DEFAULT, "il2cpp_object_get_class");
+    of_class_fields_fn cf = (of_class_fields_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_fields");
+    of_field_name_fn fname = (of_field_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_get_name");
+    of_field_flags_fn fflags = (of_field_flags_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_get_flags");
+    of_field_get_fn fget = (of_field_get_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_get_value");
+    of_obj_get_class_fn ocname = (of_obj_get_class_fn)dlsym(RTLD_DEFAULT, "il2cpp_object_get_class");
+    of_class_get_name_fn kname = (of_class_get_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_name");
+    if (!oclass || !cf || !fname || !fflags || !fget || !ocname || !kname) {
+        oflog(@"QL[R-D] symbols missing oclass=%p fget=%p", oclass, fget);
+        return;
+    }
+
+    void *cls = oclass(obj);
+    if (!cls) return;
+    int n = 0;
+    void *fit = NULL, *f;
+    while ((f = cf(cls, &fit)) != NULL) {
+        int fl = fflags(f);
+        if (fl & 0x10) continue;                 // 只看实例字段
+        void *val = NULL;
+        fget(f, obj, &val);
+        if (!val) continue;
+        n++;
+        void *k2 = ocname(val);
+        if (!k2) continue;
+        const char *kn = (const char *)kname(k2);
+        if (kn && (strstr(kn, "Quick") != NULL || strstr(kn, "Listener") != NULL)) {
+            oflog(@"QL[R-D] %s.%s -> %p (%s)", who, (const char *)fname(f), val, kn);
+            if (strcmp(kn, "QuickListener") == 0) {
+                g_ql_self = val;
+                oflog(@"QL[R-D] captured listener %p via %s.%s", val, who, (const char *)fname(f));
+                return;
+            }
+        }
+    }
+    oflog(@"QL[R-D] %s: scanned %d instance fields, no listener", who, n);
+}
+
 static void OF_ScanAllStaticsForQL(void *quickListenerClass) {
     if (g_ql_self) return;
     if (g_ql_scan_done > 12) return;         // 最多扫 13 轮（约 1 分钟内）
@@ -426,6 +478,14 @@ static void OF_ScanAllStaticsForQL(void *quickListenerClass) {
                     oflog(@"QL[R-C2] FOUND listener %p at %s.%s",
                           val, (const char *)kname(cls), (const char *)fname(f));
                     return;
+                }
+                if (kn && strstr(kn, "SDKHandler") != NULL) {
+                    if (!g_sdkhandler_inst) {
+                        g_sdkhandler_inst = val;
+                        oflog(@"QL[R-D] remembered SDKHandler instance %p", val);
+                    }
+                    OF_ScanInstanceFieldsForQL(val, kn);
+                    if (g_ql_self) return;
                 }
             }
         }
@@ -1887,6 +1947,7 @@ static void *MonitorThread(void *arg) {
             if (tick >= 10 && !g_sdk_invoked) OF_FindSdkInit();
             if (tick >= 2) OF_HookQuickListener();
             if (tick >= 2 && g_ql_hooks && !g_ql_self && (tick % 10 == 0)) OF_ScanAllStaticsForQL(NULL);
+            if (tick >= 3 && g_sdkhandler_inst && !g_ql_self) OF_ScanInstanceFieldsForQL((void *)g_sdkhandler_inst, "SDKHandler*");
             if (tick >= 14) OF_FireQuickListener();
             if (tick == 14) { pthread_t t; pthread_create(&t, NULL, OF_SelfTestPorts, NULL); pthread_detach(t); }
                             if (tick == 3 || tick == 10 || tick == 30) {
