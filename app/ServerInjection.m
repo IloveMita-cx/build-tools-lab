@@ -111,7 +111,13 @@ static int my_getaddrinfo(const char *node, const char *service,
                 (strstr(node, "cloudfront.net") != NULL) ||
                 (strstr(node, "bdurl.net") != NULL) ||
                 (strstr(node, "oceanengine.com") != NULL);
-    if (!match) return EAI_NONAME;
+    if (!match) {
+        typedef int (*of_gai_fn)(const char *, const char *, const struct addrinfo *, struct addrinfo **);
+        static of_gai_fn real_gai = NULL;
+        if (!real_gai) real_gai = (of_gai_fn)dlsym(RTLD_NEXT, "getaddrinfo");
+        if (real_gai) { g_hit_block++; return real_gai(node, service, hints, res); }
+        return EAI_NONAME;
+    }
 
     struct addrinfo *ai = (struct addrinfo *)calloc(1, sizeof(struct addrinfo));
     struct sockaddr_in *sin = (struct sockaddr_in *)calloc(1, sizeof(struct sockaddr_in));
@@ -440,7 +446,7 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     }
     return (int)syscall(SYS_connect, fd, addr, len);
 }
-// DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)  // off: it also broke the gate hostname lookup
+DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)
 // Network.framework uses connectx() instead of connect(); intercept it too so the
 // hard-coded dispatch host still lands on our local mock.
 // Capture whatever the engine writes to stdout/stderr (Unity log, YooAsset errors).
