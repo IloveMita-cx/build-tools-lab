@@ -299,7 +299,7 @@ static void OF_FindSdkInit(void) {
     const void **asmv = asms(NULL, &n);
     if (!asmv || n == 0) return;
 
-    of_asm_image imgFn = (of_asm_image)dlsym(RTLD_DEFAULT, "il2cpp_assembly_get_image");
+    fn_asm_image imgFn = (fn_asm_image)dlsym(RTLD_DEFAULT, "il2cpp_assembly_get_image");
     if (!imgFn) return;
 
     static int reported = 0;
