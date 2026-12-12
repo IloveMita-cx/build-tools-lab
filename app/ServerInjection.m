@@ -167,6 +167,8 @@ typedef struct {
     unsigned char head[20];
     void *ra0;
     void *ra1;
+    size_t full_len;
+    unsigned char full[384];
 } OFSendRec;
 static OFSendRec g_ring[OF_RING];
 static volatile int g_ring_w = 0;
@@ -182,6 +184,8 @@ static void OF_RingPush(int fd, const void *buf, size_t len, void *ra) {
     memcpy(r->head, buf, len < 20 ? len : 20);
     r->ra0 = ra;
     r->ra1 = 0;
+    r->full_len = len < 384 ? len : 384;
+    memcpy(r->full, buf, r->full_len);
     g_ring_w = w + 1;
 }
 
@@ -322,6 +326,22 @@ static void OF_DrainSendRing(void) {
 
         oflog(@"SENDREC fd=%d len=%zu %s ra0=%p(%s) ra1=%p(%s)",
               r->fd, r->len, hex, r->ra0, s0, r->ra1, s1);
+
+        if (r->full_len > 0) {
+            const unsigned char *fp = (const unsigned char *)r->full;
+            size_t total = r->full_len;
+            size_t shown = total < 384 ? total : 384;
+            for (size_t off = 0; off < shown; off += 96) {
+                size_t chunk = (shown - off) < 96 ? (shown - off) : 96;
+                char *buf = (char *)malloc(chunk * 2 + 1);
+                if (!buf) break;
+                for (size_t i = 0; i < chunk; i++)
+                    snprintf(buf + i * 2, 3, "%02x", fp[off + i]);
+                buf[chunk * 2] = 0;
+                oflog(@"PKT off=%zu/%zu %s", off, total, buf);
+                free(buf);
+            }
+        }
         g_ring_r = g_ring_r + 1;
     }
 }
