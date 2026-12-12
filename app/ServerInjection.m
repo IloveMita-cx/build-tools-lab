@@ -409,39 +409,50 @@ static void OF_LogProxySettings(void) {
 }
 
 // ---- minimal HTTP responder so we can see/answer the SDK request ourselves ----
-static int OF_ReadHttpBody(int fd, char *out, int cap) {
-    // read whatever is buffered; be tolerant about length
-    int total = 0;
-    char buf[2048];
-    for (;;) {
-        ssize_t n = read(fd, buf, sizeof(buf));
-        if (n <= 0) break;
-        for (ssize_t i = 0; i < n && total < cap - 1; i++) out[total++] = buf[i];
-        if (total >= cap - 1) break;
-        if ((size_t)n < sizeof(buf)) break;
-    }
+static int OF_ReadHttp(int fd, char *out, int cap) {
+    // peek first bytes without blocking forever
+    struct timeval tv = { 2, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+    char buf[4096];
+    ssize_t n = read(fd, buf, sizeof(buf));
+    if (n <= 0) return 0;
+    int total = (n < cap - 1) ? (int)n : cap - 1;
+    memcpy(out, buf, total);
     out[total] = 0;
+
+    // answer Expect: 100-continue so the client sends its body
+    if (strcasestr(out, "Expect: 100-continue") != NULL) {
+        const char *cont = "HTTP/1.1 100 Continue\r\n\r\n";
+        write(fd, cont, strlen(cont));
+        ssize_t m = read(fd, buf, sizeof(buf));
+        if (m > 0) {
+            int room = cap - 1 - total;
+            int add = (m < room) ? (int)m : room;
+            memcpy(out + total, buf, add);
+            total += add;
+            out[total] = 0;
+        }
+    }
     return total;
 }
 
 static void *OF_Mock82Worker(void *arg) {
     int fd = (int)(intptr_t)arg;
-    char req[4096];
-    int n = OF_ReadHttpBody(fd, req, sizeof(req) - 1);
+    oflog(@"MOCK82 conn fd=%d", fd);
+
+    char req[8192];
+    int n = OF_ReadHttp(fd, req, sizeof(req) - 1);
+    oflog(@"MOCK82 bytes=%d", n);
+
     if (n > 0) {
         NSMutableString *head = [NSMutableString string];
-        int lim = n < 300 ? n : 300;
-        for (int i = 0; i < lim; i++) [head appendFormat:@"%c", (req[i] >= 32 && req[i] < 127) ? req[i] : '.'];
-
-        // find the JSON body if present
-        NSString *body = @"";
-        char *b = strstr(req, "\r\n\r\n");
-        if (b) {
-            NSString *rest = [NSString stringWithUTF8String:b + 4];
-            if (rest) body = rest;
+        int lim = n < 400 ? n : 400;
+        for (int i = 0; i < lim; i++) {
+            unsigned char ch = (unsigned char)req[i];
+            [head appendFormat:@"%c", (ch >= 32 && ch < 127) ? ch : '.'];
         }
-        oflog(@"MOCK82 req=%d head=%@", n, head);
-        oflog(@"MOCK82 body=%.400@", body);
+        oflog(@"MOCK82 raw=%@", head);
     }
 
     const char *json = "{\"resultCode\":\"0\",\"msg\":\"success\",\"data\":{}}";
@@ -451,8 +462,8 @@ static void *OF_Mock82Worker(void *arg) {
     [resp appendFormat:@"Content-Length: %lu\r\n", (unsigned long)strlen(json)];
     [resp appendString:@"Connection: close\r\n\r\n"];
     [resp appendString:[NSString stringWithUTF8String:json]];
-    const char *out = [resp UTF8String];
-    write(fd, out, strlen(out));
+    const char *outStr = [resp UTF8String];
+    write(fd, outStr, strlen(outStr));
     close(fd);
     return NULL;
 }
