@@ -296,7 +296,7 @@ static void OF_TryInvokeQuickListener(void) {
     if (done) return;
     done = 1;
 
-    of_class_from_name cn = (of_class_from_name)dlsym(RTLD_DEFAULT, "il2cpp_class_from_name");
+    fn_class_from_name cn = (fn_class_from_name)dlsym(RTLD_DEFAULT, "il2cpp_class_from_name");
     of_class_methods_fn cm = (of_class_methods_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_methods");
     of_method_name_fn mname = (of_method_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_name");
     of_method_paramcount_fn mpc = (of_method_paramcount_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_param_count");
