@@ -201,6 +201,111 @@ static ssize_t my_write_hook(int fd, const void *buf, size_t n) {
     return (ssize_t)syscall(SYS_write, fd, buf, n);
 }
 
+// ---------------- il2cpp runtime hooking ----------------
+#import <mach/mach.h>
+#include <dlfcn.h>
+#include <sys/mman.h>
+
+typedef void (*OF_OrigFn)(void *, void *, int, int);
+
+static OF_OrigFn g_orig_WriteData = NULL;
+static OF_OrigFn g_orig_Enqueue = NULL;
+static volatile int g_il2cpp_ready = 0;
+static volatile int g_il2cpp_tries = 0;
+static int g_write_logged = 0;
+static int g_enqueue_logged = 0;
+
+static void OF_LogBT(const char *tag, void *a1, void *a2, int a3, int a4) {
+    void *bt[16];
+    int n = backtrace(bt, 16);
+    NSMutableString *line = [NSMutableString stringWithFormat:@"%s n=%d", tag, n];
+    for (int i = 0; i < n; i++) [line appendFormat:@" 0x%lx", (unsigned long)(uintptr_t)bt[i]];
+    if (a2 && a4 > 0) {
+        const unsigned char *b = (const unsigned char *)a2 + a3;
+        int lim = a4 < 24 ? a4 : 24;
+        [line appendString:@" data="];
+        for (int i = 0; i < lim; i++) [line appendFormat:@"%02x", b[i]];
+    }
+    oflog(@"%@", line);
+}
+
+static void my_WriteData(void *self, void *data, int offset, int len) {
+    if (g_write_logged < 4) {
+        g_write_logged++;
+        OF_LogBT("IL2CPP_WRITEDATA", self, data, offset, len);
+    }
+    if (g_orig_WriteData) g_orig_WriteData(self, data, offset, len);
+}
+
+static void my_Enqueue(void *self, void *msg, int p2, int p3) {
+    if (g_enqueue_logged < 4) {
+        g_enqueue_logged++;
+        OF_LogBT("IL2CPP_ENQUEUE", self, msg, p2, p3);
+    }
+    if (g_orig_Enqueue) g_orig_Enqueue(self, msg, p2, p3);
+}
+
+typedef void *(*fn_domain_get)(void);
+typedef void *(*fn_asm_open)(void *, const char *);
+typedef void *(*fn_asm_image)(void *);
+typedef void *(*fn_class_from_name)(void *, const char *, const char *);
+typedef void *(*fn_method_from_name)(void *, const char *, int);
+
+static int OF_PatchMethod(void *methodInfo, void *replacement, void **outOrig) {
+    if (!methodInfo) return 0;
+    void **slot = (void **)methodInfo;   // methodPointer is the first field
+    uintptr_t page = (uintptr_t)slot & ~(uintptr_t)0xFFF;
+    if (mprotect((void *)page, 0x2000, PROT_READ | PROT_WRITE) != 0) {
+        oflog(@"IL2CPP mprotect failed errno=%d", errno);
+        return 0;
+    }
+    if (outOrig) *outOrig = *slot;
+    *slot = replacement;
+    return 1;
+}
+
+static void OF_InstallIl2CppHooks(void) {
+    if (g_il2cpp_ready) return;
+    if (++g_il2cpp_tries > 40) return;
+
+    fn_domain_get dg = (fn_domain_get)dlsym(RTLD_DEFAULT, "il2cpp_domain_get");
+    fn_asm_open ao = (fn_asm_open)dlsym(RTLD_DEFAULT, "il2cpp_domain_assembly_open");
+    fn_asm_image ai = (fn_asm_image)dlsym(RTLD_DEFAULT, "il2cpp_assembly_get_image");
+    fn_class_from_name cn = (fn_class_from_name)dlsym(RTLD_DEFAULT, "il2cpp_class_from_name");
+    fn_method_from_name mn = (fn_method_from_name)dlsym(RTLD_DEFAULT, "il2cpp_class_get_method_from_name");
+    if (!dg || !ao || !ai || !cn || !mn) {
+        if (g_il2cpp_tries == 1) oflog(@"IL2CPP symbols missing");
+        return;
+    }
+
+    void *domain = dg();
+    if (!domain) return;
+    void *asmImg = ao(domain, "Assembly-CSharp");
+    if (!asmImg) { if (g_il2cpp_tries % 8 == 0) oflog(@"IL2CPP Assembly-CSharp not loaded yet"); return; }
+    void *image = ai(asmImg);
+    if (!image) return;
+
+    void *tcpio = cn(image, "Inutan.Network", "TcpIO");
+    if (!tcpio) { if (g_il2cpp_tries % 8 == 0) oflog(@"IL2CPP TcpIO class not found"); return; }
+
+    void *mWrite = mn(tcpio, "WriteData", 3);
+    if (mWrite && !g_orig_WriteData) {
+        if (OF_PatchMethod(mWrite, (void *)my_WriteData, (void **)&g_orig_WriteData))
+            oflog(@"IL2CPP hooked TcpIO.WriteData orig=%p", g_orig_WriteData);
+    }
+
+    void *sess = cn(image, "Inutan.Network", "NetBaseSession");
+    if (sess) {
+        void *mEnq = mn(sess, "EnqueueSendMsg", 1);
+        if (mEnq && !g_orig_Enqueue) {
+            if (OF_PatchMethod(mEnq, (void *)my_Enqueue, (void **)&g_orig_Enqueue))
+                oflog(@"IL2CPP hooked EnqueueSendMsg orig=%p", g_orig_Enqueue);
+        }
+    }
+
+    if (g_orig_WriteData || g_orig_Enqueue) g_il2cpp_ready = 1;
+}
+
 static void OF_DrainSendRing(void) {
     while (g_ring_r != g_ring_w) {
         int idx = g_ring_r & (OF_RING - 1);
@@ -795,6 +900,7 @@ static void *MonitorThread(void *arg) {
             OF_DrainSendRing();
     SampleMainThread();
             if (tick >= 2 && tick <= 8) SampleAllThreads();
+            if (tick >= 5 && !g_il2cpp_ready) OF_InstallIl2CppHooks();
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
                 int unity = 0, metal = 0, python = 0, il2cpp = 0;
