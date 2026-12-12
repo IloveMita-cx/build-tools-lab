@@ -364,6 +364,76 @@ static void OF_RouteC_StaticScan(void *quickListenerClass, const char *className
     }
 }
 
+// ---- scan every class's static fields for an existing QuickListener object ----
+static volatile int g_ql_scan_done = 0;
+
+static void OF_ScanAllStaticsForQL(void *quickListenerClass) {
+    if (g_ql_self) return;
+    if (g_ql_scan_done > 12) return;         // 最多扫 13 轮（约 1 分钟内）
+    g_ql_scan_done++;
+
+    typedef const void **(*of_asms_fn)(void *, size_t *);
+    typedef void *(*of_img_class_count_fn)(void *);
+    typedef void *(*of_img_class_fn)(void *, size_t);
+    typedef void *(*of_class_fields_fn)(void *, void **);
+    typedef const char *(*of_field_name_fn)(void *);
+    typedef int (*of_field_flags_fn)(void *);
+    typedef void (*of_field_static_get_fn)(void *, void *);
+    typedef void *(*of_obj_get_class_fn)(void *);
+    typedef const char *(*of_class_get_name_fn)(void *);
+
+    of_asms_fn asms = (of_asms_fn)dlsym(RTLD_DEFAULT, "il2cpp_domain_get_assemblies");
+    fn_asm_image imgFn = (fn_asm_image)dlsym(RTLD_DEFAULT, "il2cpp_assembly_get_image");
+    of_img_class_count_fn cc = (of_img_class_count_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class_count");
+    of_img_class_fn cg = (of_img_class_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class");
+    of_class_fields_fn cf = (of_class_fields_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_fields");
+    of_field_name_fn fname = (of_field_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_get_name");
+    of_field_flags_fn fflags = (of_field_flags_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_get_flags");
+    of_field_static_get_fn fget = (of_field_static_get_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_static_get_value");
+    of_obj_get_class_fn ocname = (of_obj_get_class_fn)dlsym(RTLD_DEFAULT, "il2cpp_object_get_class");
+    of_class_get_name_fn kname = (of_class_get_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_name");
+    if (!asms || !imgFn || !cc || !cg || !cf || !fname || !fflags || !fget || !ocname || !kname) {
+        oflog(@"QL[R-C2] symbols missing asms=%p cf=%p fget=%p ocname=%p", asms, cf, fget, ocname);
+        return;
+    }
+
+    size_t n = 0;
+    const void **asmv = asms(NULL, &n);
+    if (!asmv) return;
+
+    int scannedClasses = 0, scannedFields = 0;
+    for (size_t i = 0; i < n && !g_ql_self; i++) {
+        void *img = imgFn((void *)asmv[i]);
+        if (!img) continue;
+        size_t kc = cc(img);
+        for (size_t j = 0; j < kc && !g_ql_self; j++) {
+            void *cls = cg(img, j);
+            if (!cls) continue;
+            scannedClasses++;
+            void *fit = NULL, *f;
+            while ((f = cf(cls, &fit)) != NULL) {
+                int fl = fflags(f);
+                if ((fl & 0x10) == 0) continue;          // 只看 static
+                void *val = NULL;
+                fget(f, &val);
+                if (!val) continue;
+                scannedFields++;
+                void *k2 = ocname(val);
+                if (!k2) continue;
+                const char *kn = (const char *)kname(k2);
+                if (kn && strcmp(kn, "QuickListener") == 0) {
+                    g_ql_self = val;
+                    oflog(@"QL[R-C2] FOUND listener %p at %s.%s",
+                          val, (const char *)kname(cls), (const char *)fname(f));
+                    return;
+                }
+            }
+        }
+    }
+    oflog(@"QL[R-C2] scan#%d done: classes=%d statics=%d (no listener yet)",
+          g_ql_scan_done, scannedClasses, scannedFields);
+}
+
 static void OF_HookQuickListener(void) {
     static int tries = 0;
     if (g_ql_hooks) return;
@@ -453,6 +523,9 @@ static void OF_HookQuickListener(void) {
     }
 
     if (mDev || mDevf || g_ql_orig_ctor) g_ql_hooks = 1;
+
+    // 每次装上钩子后顺带全量扫一遍静态字段（监听器可能早就创建好了）
+    OF_ScanAllStaticsForQL(target);
 }
 
 static void OF_FireQuickListener(void) {
@@ -1812,7 +1885,8 @@ static void *MonitorThread(void *arg) {
             if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_InstallMockProtocol(); OF_StartMock82(); OF_StartMock82v6(); OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
             if (tick == 8) OF_SelfTestLoopback();
             if (tick >= 10 && !g_sdk_invoked) OF_FindSdkInit();
-            if (tick >= 12) OF_HookQuickListener();
+            if (tick >= 2) OF_HookQuickListener();
+            if (tick >= 2 && g_ql_hooks && !g_ql_self && (tick % 10 == 0)) OF_ScanAllStaticsForQL(NULL);
             if (tick >= 14) OF_FireQuickListener();
             if (tick == 14) { pthread_t t; pthread_create(&t, NULL, OF_SelfTestPorts, NULL); pthread_detach(t); }
                             if (tick == 3 || tick == 10 || tick == 30) {
