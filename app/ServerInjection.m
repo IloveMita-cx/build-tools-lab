@@ -566,6 +566,37 @@ static void OF_StartMock82(void) {
     pthread_detach(th);
 }
 
+static void *OF_Mock82Loop6(void *arg) {
+    int lfd = (int)(intptr_t)arg;
+    for (;;) {
+        int c = accept(lfd, NULL, NULL);
+        if (c < 0) { usleep(50000); continue; }
+        pthread_t th;
+        pthread_create(&th, NULL, OF_Mock82Worker, (void *)(intptr_t)c);
+        pthread_detach(th);
+    }
+    return NULL;
+}
+
+static void OF_StartMock82v6(void) {
+    int fd = socket(AF_INET6, SOCK_STREAM, 0);
+    if (fd < 0) { oflog(@"MOCK82v6 socket errno=%d", errno); return; }
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in6 a;
+    memset(&a, 0, sizeof(a));
+    a.sin6_len = sizeof(a);
+    a.sin6_family = AF_INET6;
+    a.sin6_port = htons(18882);
+    a.sin6_addr = in6addr_loopback;
+    if (bind(fd, (struct sockaddr *)&a, sizeof(a)) != 0) { oflog(@"MOCK82v6 bind errno=%d", errno); close(fd); return; }
+    if (listen(fd, 16) != 0) { oflog(@"MOCK82v6 listen errno=%d", errno); close(fd); return; }
+    oflog(@"MOCK82v6 listening on [::1]:18882");
+    pthread_t th;
+    pthread_create(&th, NULL, OF_Mock82Loop6, (void *)(intptr_t)fd);
+    pthread_detach(th);
+}
+
 static void OF_KillProxy(void) {
     static BOOL done = NO;
     if (done) return;
@@ -1300,7 +1331,7 @@ static void *MonitorThread(void *arg) {
     SampleMainThread();
             if (tick >= 2 && tick <= 8) SampleAllThreads();
             if (tick >= 5 && !g_il2cpp_ready) OF_InstallIl2CppHooks();
-            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_StartMock82(); OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
+            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_StartMock82(); OF_StartMock82v6(); OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
             if (tick == 8) OF_SelfTestLoopback();
             if (tick == 14) { pthread_t t; pthread_create(&t, NULL, OF_SelfTestPorts, NULL); pthread_detach(t); }
                             if (tick == 3 || tick == 10 || tick == 30) {
