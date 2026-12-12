@@ -360,6 +360,44 @@ static void *OF_Port80Worker(void *arg) {
     return NULL;
 }
 
+// ---- rewrite dead SDK hosts to the local mock ----
+static void OF_SwizzleURL(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+
+    Class cls = [NSURL class];
+    SEL sel = @selector(URLWithString:);
+    Method m = class_getClassMethod(cls, sel);
+    if (!m) { oflog(@"URLSWZ class_getClassMethod failed"); return; }
+
+    IMP orig = method_getImplementation(m);
+    typedef NSURL *(*of_url_fn)(id, SEL, NSString *);
+    of_url_fn origFn = (of_url_fn)orig;
+
+    id (^block)(id, NSString *) = ^id(id self_, NSString *s) {
+        if ([s isKindOfClass:[NSString class]] &&
+            ([s containsString:@"sdkapi-of.inutan.com"] ||
+             [s containsString:@"dsp-prod-of.inutan.com"] ||
+             [s containsString:@"dsp-global-of.inutan.com"])) {
+            NSRange r = [s rangeOfString:@"//"];
+            NSRange sub = [s rangeOfString:@"inutan.com"];
+            if (r.location != NSNotFound && sub.location != NSNotFound) {
+                NSUInteger start = r.location + r.length;
+                NSUInteger end = sub.location + sub.length;
+                NSString *tail = [s substringFromIndex:end];
+                NSString *rewritten = [NSString stringWithFormat:@"http://127.0.0.1:18881%@", tail];
+                oflog(@"URLSWZ %@ -> %@", s, rewritten);
+                return origFn(self_, @selector(URLWithString:), rewritten);
+            }
+        }
+        return origFn(self_, @selector(URLWithString:), s);
+    };
+    IMP newImp = imp_implementationWithBlock(block);
+    method_setImplementation(m, newImp);
+    oflog(@"URLSWZ installed on +[NSURL URLWithString:]");
+}
+
 static void OF_StartPort80Forwarder(void) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) { oflog(@"PORT80 socket failed errno=%d", errno); return; }
@@ -989,7 +1027,7 @@ static void *MonitorThread(void *arg) {
     SampleMainThread();
             if (tick >= 2 && tick <= 8) SampleAllThreads();
             if (tick >= 5 && !g_il2cpp_ready) OF_InstallIl2CppHooks();
-            if (tick == 6) OF_StartPort80Forwarder();
+            if (tick == 6) { OF_SwizzleURL(); OF_StartPort80Forwarder(); }
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
                 int unity = 0, metal = 0, python = 0, il2cpp = 0;
