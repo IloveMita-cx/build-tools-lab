@@ -804,60 +804,62 @@ static ssize_t my_write_probe(int fd, const void *buf, size_t len) {
 static int my_connectx(int fd, const sa_endpoints_t *eps, sae_associd_t associd,
                        unsigned int flags, const struct iovec *iov, unsigned int iovcnt,
                        size_t *len, sae_connid_t *connid) {
-    if (eps && eps->sae_dstaddr && eps->sae_dstaddr->sa_family == AF_INET) {
-        struct sockaddr_in sin;
-        memcpy(&sin, eps->sae_dstaddr, sizeof(sin));
-        uint32_t ip = ntohl(sin.sin_addr.s_addr);
-        int port = ntohs(sin.sin_port);
+    typedef int (*of_cx_fn)(int, const sa_endpoints_t *, sae_associd_t, unsigned int,
+                            const struct iovec *, unsigned int, size_t *, sae_connid_t *);
+    static of_cx_fn real_cx = NULL;
+    if (!real_cx) real_cx = (of_cx_fn)dlsym(RTLD_NEXT, "connectx");
 
-        int is_loop = (ip == 0x7F000001u);
+    if (!real_cx) return -1;
+    if (!eps || !eps->sae_dstaddr || eps->sae_dstaddr->sa_family != AF_INET) {
+        // IPv6 / unix sockets / anything else: hand it to the real implementation.
+        if (g_conn_log < 60) { g_conn_log++; oflog(@"CONNX passthru (non-IPv4)"); }
+        return real_cx(fd, eps, associd, flags, iov, iovcnt, len, connid);
+    }
 
-        if (port == OF_GATE_PORT) {
-            struct sockaddr_in redir;
-            memset(&redir, 0, sizeof(redir));
-            redir.sin_len = (uint8_t)sizeof(redir);
-            redir.sin_family = AF_INET;
-            redir.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            redir.sin_port = htons(OF_LOCAL_GATE);
-            g_gate_redir++;
-            oflog(@"GATEX redirect %d.%d.%d.%d:%d -> 127.0.0.1:%d",
-                  (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF),
-                  port, OF_LOCAL_GATE);
-            int rc = (int)syscall(SYS_connect, fd, (struct sockaddr *)&redir, sizeof(redir));
-            if (connid) *connid = 1;
-            return rc;
-        }
+    struct sockaddr_in sin;
+    memcpy(&sin, eps->sae_dstaddr, sizeof(sin));
+    uint32_t ip = ntohl(sin.sin_addr.s_addr);
+    int port = ntohs(sin.sin_port);
+    int is_loop = (ip == 0x7F000001u);
 
-    if ((ip == OF_DISPATCH_IP && (port == 80 || port == 443)) ||
-        (ip == OF_CHECK_IP && port == 80) ||
-        (is_loop && (port == 80 || port == 443))) {
-            struct sockaddr_in redir;
-            memset(&redir, 0, sizeof(redir));
-            redir.sin_len = (uint8_t)sizeof(redir);
-            redir.sin_family = AF_INET;
-            redir.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-            redir.sin_port = htons(18881);
-            g_conn_redir++;
-            if (g_conn_log < 60) {
-                g_conn_log++;
-                oflog(@"CONNX redirect %d.%d.%d.%d:%d -> 127.0.0.1:18881",
-                      (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF), port);
-            }
-            int rc = (int)syscall(SYS_connect, fd, (struct sockaddr *)&redir, sizeof(redir));
-            if (connid) *connid = 1;
-            return rc;
-        }
+    struct sockaddr_in redir;
+    uint16_t newPort = 0;
+
+    if (port == OF_GATE_PORT) {
+        newPort = OF_LOCAL_GATE;
+    } else if ((ip == OF_DISPATCH_IP && (port == 80 || port == 443)) ||
+               (ip == OF_CHECK_IP && port == 80) ||
+               (is_loop && (port == 80 || port == 443))) {
+        newPort = 18881;
+    }
+
+    if (newPort == 0) {
         if (g_conn_log < 60) {
             g_conn_log++;
             oflog(@"CONNX passthru %d.%d.%d.%d:%d",
                   (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF), port);
         }
-        int rc = (int)syscall(SYS_connect, fd, eps->sae_dstaddr, eps->sae_dstaddrlen);
-        if (connid) *connid = 1;
-        if (len) *len = 0;
-        return rc;
+        return real_cx(fd, eps, associd, flags, iov, iovcnt, len, connid);
     }
-    return -1;
+
+    memset(&redir, 0, sizeof(redir));
+    redir.sin_len = (uint8_t)sizeof(redir);
+    redir.sin_family = AF_INET;
+    redir.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    redir.sin_port = htons(newPort);
+
+    sa_endpoints_t newEps = *eps;
+    newEps.sae_dstaddr = (const struct sockaddr *)&redir;
+    newEps.sae_dstaddrlen = sizeof(redir);
+
+    if (newPort == OF_LOCAL_GATE) g_gate_redir++; else g_conn_redir++;
+    if (g_conn_log < 60) {
+        g_conn_log++;
+        oflog(@"CONNX redirect %d.%d.%d.%d:%d -> 127.0.0.1:%d",
+              (int)(ip >> 24), (int)((ip >> 16) & 0xFF), (int)((ip >> 8) & 0xFF), (int)(ip & 0xFF),
+              port, newPort);
+    }
+    return real_cx(fd, &newEps, associd, flags, iov, iovcnt, len, connid);
 }
 
 DYLD_INTERPOSE(my_connectx, connectx)
