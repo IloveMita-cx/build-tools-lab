@@ -300,6 +300,11 @@ static volatile int   g_ql_hooks = 0;
 static void (*g_ql_orig_onDeviceId)(void *, void *) = NULL;
 static void (*g_ql_orig_onDeviceIdfa)(void *, void *) = NULL;
 static void *g_ql_init_method = NULL;   // MethodInfo*, used with il2cpp_runtime_invoke
+/* v125: QuickSDK_cn_ios has 0 static fields (measured: statics=0),
+   so the only way to get an instance is to catch its .ctor. */
+static volatile void *g_qsdk_inst = NULL;
+static void *g_qsdk_conc_method = NULL;      /* concrete onInitSuccess(params=0) MethodInfo* */
+static void (*g_qsdk_orig_ctor)(void *) = NULL;
 
 static void my_OnDeviceId(void *self, void *arg) {
     if (!g_ql_self) {
