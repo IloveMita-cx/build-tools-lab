@@ -319,11 +319,13 @@ static void my_OnDeviceIdfa(void *self, void *arg) {
 
 // ---- route A: catch the constructor so we learn the instance immediately ----
 static void (*g_ql_orig_ctor)(void *) = NULL;
+static volatile int g_ql_ctor_hits = 0;
 
 static void my_QLCtor(void *self) {
+    g_ql_ctor_hits++;
     if (self && !g_ql_self) {
         g_ql_self = self;
-        oflog(@"QL[R-A] captured instance via .ctor self=%p", self);
+        oflog(@"QL[R-A] captured instance via .ctor self=%p (hits=%d)", self, g_ql_ctor_hits);
     }
     if (g_ql_orig_ctor) g_ql_orig_ctor(self);
 }
@@ -839,6 +841,21 @@ static void OF_TryConcreteInitSuccess(void) {
                     return;
                 }
                 oflog(@"CONC  %s statics=%d matched=%d", kn, nstat, nobj);
+
+                /* v124 diagnostic: 该类 .ctor 的 MethodInfo 与首指针（0 表示还没 JIT 编译） */
+                {
+                    void *it3 = NULL, *mm;
+                    while ((mm = cm(cls, &it3)) != NULL) {
+                        const char *nm3 = (const char *)mname(mm);
+                        if (nm3 && strcmp(nm3, ".ctor") == 0) {
+                            uintptr_t mp = 0;
+                            memcpy(&mp, mm, sizeof(mp));
+                            oflog(@"CONC  %s.ctor method=%p firstptr=0x%lx", kn, mm, (unsigned long)mp);
+                            break;
+                        }
+                    }
+                    oflog(@"CONC  %s ql_ctor_hits=%d", kn, g_ql_ctor_hits);
+                }
             }
         }
     }
@@ -2309,7 +2326,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v123 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v124 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
