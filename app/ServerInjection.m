@@ -373,8 +373,9 @@ static volatile void *g_sdkhandler_inst = NULL;
 static void OF_ScanInstanceFieldsForQL(void *obj, const char *who);
 
 // ---- safe, targeted lookup: SDKHandler -> ._instance -> instance fields -> QuickListener ----
+static void OF_FireQuickListenerOn(void *self, void **out_exc);
+
 static void OF_LookupSDKHandler(void) {
-    static void OF_FireQuickListenerOn(void *self, void **out_exc);
     if (g_ql_self) return;
 
     typedef const void **(*of_asms_fn)(void *, size_t *);
