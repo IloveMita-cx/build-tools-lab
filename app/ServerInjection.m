@@ -321,6 +321,9 @@ static void my_OnDeviceIdfa(void *self, void *arg) {
 static void (*g_ql_orig_ctor)(void *) = NULL;
 static volatile int g_ql_ctor_hits = 0;
 
+/* v125: catch QuickSDK_cn_ios construction, then fire its concrete onInitSuccess */
+static void my_QSdkCtor(void *self);
+
 static void my_QLCtor(void *self) {
     g_ql_ctor_hits++;
     if (self && !g_ql_self) {
@@ -328,6 +331,27 @@ static void my_QLCtor(void *self) {
         oflog(@"QL[R-A] captured instance via .ctor self=%p (hits=%d)", self, g_ql_ctor_hits);
     }
     if (g_ql_orig_ctor) g_ql_orig_ctor(self);
+}
+
+/* v125: QuickSDK_cn_ios instance caught here; then call its concrete onInitSuccess */
+static void my_QSdkCtor(void *self) {
+    if (self && !g_qsdk_inst) {
+        g_qsdk_inst = self;
+        oflog(@"QSDK ctor captured instance=%p method=%p", self, g_qsdk_conc_method);
+        if (g_qsdk_conc_method) {
+            typedef void *(*of_invoke_fn)(void *, void *, void **, void **);
+            of_invoke_fn inv = (of_invoke_fn)dlsym(RTLD_DEFAULT, "il2cpp_runtime_invoke");
+            if (inv) {
+                void *exc = NULL;
+                inv(g_qsdk_conc_method, self, NULL, &exc);
+                oflog(@"QSDK onInitSuccess invoked exc=%p", exc);
+                if (!exc) g_ql_done = 1;
+            } else {
+                oflog(@"QSDK invoke symbol missing");
+            }
+        }
+    }
+    if (g_qsdk_orig_ctor) g_qsdk_orig_ctor(self);
 }
 
 // ---- route C: look for an existing QuickListener inside other SDK objects ----
@@ -371,6 +395,12 @@ static volatile int g_ql_scan_done = 0;
 
 // ---- route D: dig into the SDKHandler singleton's instance fields ----
 static volatile void *g_sdkhandler_inst = NULL;
+
+/* v125: QuickSDK_cn_ios has 0 static fields (measured: statics=0),
+   so the only way to get an instance is to catch its .ctor. */
+static volatile void *g_qsdk_inst = NULL;
+static void *g_qsdk_conc_method = NULL;      /* concrete onInitSuccess(params=0) MethodInfo* */
+static void (*g_qsdk_orig_ctor)(void *) = NULL;
 
 static void OF_ScanInstanceFieldsForQL(void *obj, const char *who);
 
@@ -791,8 +821,30 @@ static void OF_TryConcreteInitSuccess(void) {
                 if (pc == 0 && !is_static && !is_abstract) { conv = m; break; }
             }
             if (!conv) continue;
+            /* v125: 只处理 QuickSDK* 类。v124 实测：遍历到别的类时进程会死，
+               所以这里明确跳过，避免再次崩在未知类上。 */
+            if (strstr(kn, "QuickSDK") == NULL) {
+                oflog(@"CONC skip non-QuickSDK class %s", kn);
+                continue;
+            }
             candidates++;
             oflog(@"CONC candidate %s.onInitSuccess method=%p", kn, conv);
+
+            /* v125: QuickSDK_cn_ios 实测 statics=0，没有单例可用 → hook .ctor 抓实例 */
+            if (strcmp(kn, "QuickSDK_cn_ios") == 0 && !g_qsdk_orig_ctor) {
+                void *itc = NULL, *mc;
+                while ((mc = cm(cls, &itc)) != NULL) {
+                    const char *nmc = (const char *)mname(mc);
+                    if (nmc && strcmp(nmc, ".ctor") == 0) {
+                        g_qsdk_conc_method = conv;
+                        if (OF_PatchMethod(mc, (void *)my_QSdkCtor, (void **)&g_qsdk_orig_ctor))
+                            oflog(@"QSDK hooked .ctor orig=%p method=%p", g_qsdk_orig_ctor, conv);
+                        else
+                            oflog(@"QSDK patch .ctor FAILED");
+                        break;
+                    }
+                }
+            }
 
             /* v123: 扫这个类所有「引用类型」静态字段（按字段类型过滤，读 static 值不崩），
                记录名字与对象类名；对象类名等于声明类（或其派生）才调用 */
@@ -859,6 +911,7 @@ static void OF_TryConcreteInitSuccess(void) {
             }
         }
     }
+    oflog(@"CONC pass done candidates=%d qsdk_inst=%p", candidates, (void *)g_qsdk_inst);
     if (candidates == 0) oflog(@"CONC no concrete onInitSuccess(params=0) found");
     if (candidates > 0 && !g_ql_done) done = 0;   /* keep retrying: instance may appear later */
 }
@@ -2326,7 +2379,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v124 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v125 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
