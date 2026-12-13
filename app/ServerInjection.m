@@ -1876,7 +1876,7 @@ static NSString *TailOfFile(NSString *path, NSUInteger lines) {
     _title.numberOfLines = 2;
     _title.font = [UIFont boldSystemFontOfSize:13];
     _title.textColor = [UIColor colorWithRed:0.45 green:1.0 blue:0.65 alpha:1.0];
-    _title.text = @"OverField 路 鏈満鏈嶅姟绔惎鍔ㄤ腑鈥?;
+    _title.text = @"OverField local server starting...";
     [self addSubview:_title];
 
     _text = [[UITextView alloc] initWithFrame:CGRectMake(10, 82, frame.size.width - 20, frame.size.height - 132)];
@@ -1890,7 +1890,7 @@ static NSString *TailOfFile(NSString *path, NSUInteger lines) {
 
     UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(16, frame.size.height - 34, frame.size.width - 32, 24)];
     hint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
-    hint.text = @"杞荤偣鍏抽棴鏃ュ織锛?2 绉掑悗鑷姩鍏抽棴锛?;
+    hint.text = @"tap to close, auto-close in 12s";
     hint.textAlignment = NSTextAlignmentCenter;
     hint.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
     hint.font = [UIFont systemFontOfSize:10];
