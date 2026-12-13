@@ -420,14 +420,10 @@ static void OF_LookupSDKHandler(void) {
             if (!inst) continue;
 
             g_sdkhandler_inst = inst;
-            /* v121: 这版 il2cpp 上实例字段扫描必崩，改用 SDKHandler 实例直接当 this 试调用 */
-            if (!g_ql_init_method) {
-                oflog(@"QL[R-E] no init method yet, skip fire");
-            } else {
-                void *exc2 = NULL;
-                OF_FireQuickListenerOn(inst, &exc2);
-                oflog(@"QL[R-E] fired on SDKHandler inst exc=%p", exc2);
-            }
+            /* v121: 只取证，不猜调用。
+               - 实例字段扫描在这版 il2cpp 会崩 → 已停用
+               - onInitSuccess 是 static 还是 instance，由 SDKINIT 的 flags 日志给出结论 */
+            oflog(@"QL[R-E] inst recorded, waiting for metadata verdict (no call yet)");
             if (g_ql_self) return;
         }
     }
@@ -854,9 +850,16 @@ static void OF_FindSdkInit(void) {
                 if (!mn2) continue;
                 if (strcmp(mn2, "onInitSuccess") == 0 || strcmp(mn2, "OnInitSuccess") == 0) {
                     uint32_t pc = mpc ? mpc(m) : 0;
-                    oflog(@"SDKINIT found %s.%s params=%u", kn, mn2, pc);
+                    /* v121: 先取证 —— 这个方法是 static 还是 instance，有没有参数 */
+                    typedef uint32_t (*of_mflags_fn)(void *, uint32_t *);
+                    of_mflags_fn mfl = (of_mflags_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_flags");
+                    uint32_t iflags = 0;
+                    uint32_t fl = mfl ? mfl(m, &iflags) : 0xFFFFFFFF;
+                    int is_static = (fl != 0xFFFFFFFF) && ((fl & 0x0010) != 0);
+                    oflog(@"SDKINIT found %s.%s params=%u flags=0x%x static=%d iflags=0x%x method=%p",
+                          kn, mn2, pc, fl, is_static, iflags, m);
                     if (!g_sdk_invoked && pc == 0) {
-                        // instance method: needs an object; log only for now
+                        // evidence only: no call yet
                         g_sdk_invoked = 1;
                     }
                 } else if (strstr(mn2, "InitSuccess") != NULL) {
