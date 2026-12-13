@@ -374,6 +374,7 @@ static void OF_ScanInstanceFieldsForQL(void *obj, const char *who);
 
 // ---- safe, targeted lookup: SDKHandler -> ._instance -> instance fields -> QuickListener ----
 static void OF_FireQuickListenerOn(void *self, void **out_exc);
+static void OF_TryConcreteInitSuccess(void);
 
 static void OF_LookupSDKHandler(void) {
     if (g_ql_self) return;
@@ -591,7 +592,7 @@ static void OF_ScanAllStaticsForQL(void *quickListenerClass) {
                         g_sdkhandler_inst = val;
                         oflog(@"QL[R-D] remembered SDKHandler instance %p", val);
                     }
-                    OF_ScanInstanceFieldsForQL(val, kn);
+                    OF_ScanInstanceFieldsForQL(val, kn);   /* v122: disabled at call sites below (crashy) */
                     if (g_ql_self) return;
                 }
             }
@@ -707,6 +708,131 @@ static void OF_FireQuickListenerOn(void *self, void **out_exc) {
     oflog(@"QL fire-on returned exc=%p", exc);
     if (out_exc) *out_exc = exc;
 }
+/* v122: find CONCRETE (non-abstract) onInitSuccess(params=0) implementations and,
+   if their declaring class exposes a static singleton field, invoke on that instance.
+   Evidence from v121 log:
+     QuickListener.onInitSuccess(params=0)    flags=0x5c6  -> Abstract, has no body
+     QuickSDK_cn_ios.onInitSuccess(params=0)  flags=0xc6   -> concrete implementation
+*/
+static void OF_TryConcreteInitSuccess(void) {
+    static int done = 0;
+    if (done || g_ql_done) return;
+
+    typedef const void **(*of_asms_fn)(void *, size_t *);
+    typedef void *(*of_asm_image_fn)(void *);
+    typedef size_t (*of_img_cc_fn)(void *);
+    typedef void *(*of_img_cg_fn)(void *, size_t);
+    typedef const char *(*of_class_name_fn)(void *);
+    typedef void *(*of_class_methods_fn)(void *, void **);
+    typedef const char *(*of_method_name_fn)(void *);
+    typedef uint32_t (*of_mpc_fn)(void *);
+    typedef uint32_t (*of_mflags_fn)(void *, uint32_t *);
+    typedef void *(*of_class_fields_fn)(void *, void **);
+    typedef const char *(*of_field_name_fn)(void *);
+    typedef int (*of_fflags_fn)(void *);
+    typedef void (*of_fstatic_get_fn)(void *, void *);
+    typedef void *(*of_obj_class_fn)(void *);
+    typedef void *(*of_runtime_invoke_fn)(void *, void *, void **, void **);
+    typedef void *(*of_domain_get_fn)(void);
+    typedef void *(*of_thread_attach_fn)(void *);
+
+    of_asms_fn asms = (of_asms_fn)dlsym(RTLD_DEFAULT, "il2cpp_domain_get_assemblies");
+    of_asm_image_fn imgFn = (of_asm_image_fn)dlsym(RTLD_DEFAULT, "il2cpp_assembly_get_image");
+    of_img_cc_fn cc = (of_img_cc_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class_count");
+    of_img_cg_fn cg = (of_img_cg_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class");
+    of_class_name_fn cname = (of_class_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_name");
+    of_class_methods_fn cm = (of_class_methods_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_methods");
+    of_method_name_fn mname = (of_method_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_name");
+    of_mpc_fn mpc = (of_mpc_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_param_count");
+    of_mflags_fn mfl = (of_mflags_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_flags");
+    of_class_fields_fn cfields = (of_class_fields_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_fields");
+    of_field_name_fn fname = (of_field_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_get_name");
+    of_fflags_fn fflags = (of_fflags_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_get_flags");
+    of_fstatic_get_fn fstatic = (of_fstatic_get_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_static_get_value");
+    of_obj_class_fn oclass = (of_obj_class_fn)dlsym(RTLD_DEFAULT, "il2cpp_object_get_class");
+    of_runtime_invoke_fn invoke = (of_runtime_invoke_fn)dlsym(RTLD_DEFAULT, "il2cpp_runtime_invoke");
+    of_domain_get_fn dg = (of_domain_get_fn)dlsym(RTLD_DEFAULT, "il2cpp_domain_get");
+    of_thread_attach_fn at = (of_thread_attach_fn)dlsym(RTLD_DEFAULT, "il2cpp_thread_attach");
+
+    if (!asms || !imgFn || !cc || !cg || !cname || !cm || !mname || !mpc || !mfl) {
+        oflog(@"CONC symbols missing");
+        return;
+    }
+    if (dg && at) { void *dom = dg(); if (dom) at(dom); }
+
+    size_t n = 0;
+    const void **asmv = asms(NULL, &n);
+    if (!asmv || n == 0) return;
+
+    int candidates = 0;
+    for (size_t i = 0; i < n && !g_ql_done; i++) {
+        void *img = imgFn((void *)asmv[i]);
+        if (!img) continue;
+        size_t kc = cc(img);
+        for (size_t j = 0; j < kc && !g_ql_done; j++) {
+            void *cls = cg(img, j);
+            if (!cls) continue;
+            const char *kn = (const char *)cname(cls);
+            if (!kn) continue;
+
+            void *conv = NULL;           /* concrete onInitSuccess(params=0) */
+            void *it = NULL, *m;
+            while ((m = cm(cls, &it)) != NULL) {
+                const char *mn = (const char *)mname(m);
+                if (!mn) continue;
+                if (strcmp(mn, "onInitSuccess") != 0 && strcmp(mn, "OnInitSuccess") != 0) continue;
+                uint32_t pc = mpc ? mpc(m) : 0;
+                uint32_t iflags = 0;
+                uint32_t fl = mfl ? mfl(m, &iflags) : 0;
+                int is_static = (fl & 0x0010) != 0;
+                int is_abstract = (fl & 0x0400) != 0;
+                if (pc == 0 && !is_static && !is_abstract) { conv = m; break; }
+            }
+            if (!conv) continue;
+            candidates++;
+            oflog(@"CONC candidate %s.onInitSuccess method=%p", kn, conv);
+
+            /* look for a static singleton field on this class */
+            if (cfields && fname && fflags && fstatic && oclass && invoke) {
+                void *fit = NULL, *f;
+                while ((f = cfields(cls, &fit)) != NULL) {
+                    int ffl = fflags(f);
+                    if (!(ffl & 0x0010)) continue;              /* static only */
+                    const char *fn = (const char *)fname(f);
+                    if (!fn) continue;
+                    if (strstr(fn, "instance") == NULL && strstr(fn, "Instance") == NULL) continue;
+
+                    unsigned char buf[16];
+                    memset(buf, 0, sizeof(buf));
+                    fstatic(f, buf);
+                    void *obj = *(void **)buf;
+                    uintptr_t iv = (uintptr_t)obj;
+                    if (iv < 0x10000000ULL || (iv & 7)) continue;
+
+                    void *oc = oclass(obj);
+                    if (!oc) continue;
+                    const char *okn = (const char *)cname(oc);
+                    if (!okn) continue;
+                    if (strcmp(okn, kn) != 0) {
+                        oflog(@"CONC  %s.%s -> %p (%s) skip", kn, fn, obj, okn);
+                        continue;
+                    }
+
+                    oflog(@"CONC  %s.%s -> %p  INVOKING", kn, fn, obj);
+                    void *exc = NULL;
+                    invoke(conv, obj, NULL, &exc);
+                    oflog(@"CONC  invoked exc=%p", exc);
+                    g_ql_done = 1;
+                    return;
+                }
+                oflog(@"CONC  %s has no usable static instance field", kn);
+            }
+        }
+    }
+    if (candidates == 0) oflog(@"CONC no concrete onInitSuccess(params=0) found");
+    if (candidates > 0 && !g_ql_done) done = 0;   /* keep retrying: instance may appear later */
+}
+
 static void OF_FireQuickListener(void) {
     if (g_ql_done) return;
     if (!g_ql_self) return;
@@ -2073,7 +2199,8 @@ static void *MonitorThread(void *arg) {
             if (tick >= 10 && !g_sdk_invoked) OF_FindSdkInit();
             if (tick >= 2) OF_HookQuickListener();
             if (tick >= 10 && !g_ql_self && (tick % 5 == 0)) OF_LookupSDKHandler();
-            if (tick >= 12 && g_sdkhandler_inst && !g_ql_self && (tick % 5 == 0)) OF_ScanInstanceFieldsForQL((void *)g_sdkhandler_inst, "SDKHandler*");
+            /* v122: instance-field scan crashes on this il2cpp build - never call it again */
+            if (tick >= 12 && (tick % 4 == 0)) OF_TryConcreteInitSuccess();
             if (tick >= 14) OF_FireQuickListener();
             if (tick == 14) { pthread_t t; pthread_create(&t, NULL, OF_SelfTestPorts, NULL); pthread_detach(t); }
                             if (tick == 3 || tick == 10 || tick == 30) {
@@ -2169,7 +2296,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v121 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v122 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
