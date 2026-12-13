@@ -401,12 +401,6 @@ static volatile int g_ql_scan_done = 0;
 // ---- route D: dig into the SDKHandler singleton's instance fields ----
 static volatile void *g_sdkhandler_inst = NULL;
 
-/* v125: QuickSDK_cn_ios has 0 static fields (measured: statics=0),
-   so the only way to get an instance is to catch its .ctor. */
-static volatile void *g_qsdk_inst = NULL;
-static void *g_qsdk_conc_method = NULL;      /* concrete onInitSuccess(params=0) MethodInfo* */
-static void (*g_qsdk_orig_ctor)(void *) = NULL;
-
 static void OF_ScanInstanceFieldsForQL(void *obj, const char *who);
 
 // ---- safe, targeted lookup: SDKHandler -> ._instance -> instance fields -> QuickListener ----
@@ -417,7 +411,7 @@ static void OF_LookupSDKHandler(void) {
     if (g_ql_self) return;
 
     typedef const void **(*of_asms_fn)(void *, size_t *);
-    /* of_img_class_count_fn / of_img_class_fn 已在上方定义 */
+    /* of_img_class_count_fn / of_img_class_fn 宸插湪涓婃柟瀹氫箟 */
     typedef const char *(*of_class_get_name_fn)(void *);
     typedef void *(*of_class_get_field_fn)(void *, const char *);
     typedef void (*of_field_static_get_fn)(void *, void *);
@@ -459,17 +453,17 @@ static void OF_LookupSDKHandler(void) {
             if (!inst) continue;
 
             g_sdkhandler_inst = inst;
-            /* v121: 只取证，不猜调用。
-               - 实例字段扫描在这版 il2cpp 会崩 → 已停用
-               - onInitSuccess 是 static 还是 instance，由 SDKINIT 的 flags 日志给出结论 */
+            /* v121: 鍙彇璇侊紝涓嶇寽璋冪敤銆?
+               - 瀹炰緥瀛楁鎵弿鍦ㄨ繖鐗?il2cpp 浼氬穿 鈫?宸插仠鐢?
+               - onInitSuccess 鏄?static 杩樻槸 instance锛岀敱 SDKINIT 鐨?flags 鏃ュ織缁欏嚭缁撹 */
             oflog(@"QL[R-E] inst recorded, waiting for metadata verdict (no call yet)");
             if (g_ql_self) return;
         }
     }
 }
 
-/* v120: 我们的 pthread 不是 IL2CPP 创建的，直接调 il2cpp API 会崩。
-   IL2CPP 要求外部线程先 il2cpp_thread_attach，否则字段/对象访问没有托管 TLS。 */
+/* v120: 鎴戜滑鐨?pthread 涓嶆槸 IL2CPP 鍒涘缓鐨勶紝鐩存帴璋?il2cpp API 浼氬穿銆?
+   IL2CPP 瑕佹眰澶栭儴绾跨▼鍏?il2cpp_thread_attach锛屽惁鍒欏瓧娈?瀵硅薄璁块棶娌℃湁鎵樼 TLS銆?*/
 static void OF_IL2CPP_Attach(void) {
     static __thread int done = 0;
     if (done) return;
@@ -567,11 +561,11 @@ static void OF_ScanInstanceFieldsForQL(void *obj, const char *who) {
 
 static void OF_ScanAllStaticsForQL(void *quickListenerClass) {
     if (g_ql_self) return;
-    if (g_ql_scan_done > 12) return;         // 最多扫 13 轮（约 1 分钟内）
+    if (g_ql_scan_done > 12) return;         // 鏈€澶氭壂 13 杞紙绾?1 鍒嗛挓鍐咃級
     g_ql_scan_done++;
 
     typedef const void **(*of_asms_fn)(void *, size_t *);
-    /* of_img_class_count_fn / of_img_class_fn 已在上方定义，勿重复 typedef */
+    /* of_img_class_count_fn / of_img_class_fn 宸插湪涓婃柟瀹氫箟锛屽嬁閲嶅 typedef */
     typedef void *(*of_class_fields_fn)(void *, void **);
     typedef const char *(*of_field_name_fn)(void *);
     typedef int (*of_field_flags_fn)(void *);
@@ -610,7 +604,7 @@ static void OF_ScanAllStaticsForQL(void *quickListenerClass) {
             void *fit = NULL, *f;
             while ((f = cf(cls, &fit)) != NULL) {
                 int fl = fflags(f);
-                if ((fl & 0x10) == 0) continue;          // 只看 static
+                if ((fl & 0x10) == 0) continue;          // 鍙湅 static
                 void *val = NULL;
                 fget(f, &val);
                 if (!val) continue;
@@ -729,10 +723,10 @@ static void OF_HookQuickListener(void) {
 
     if (mDev || mDevf || g_ql_orig_ctor) g_ql_hooks = 1;
 
-    // 说明：全量静态字段扫描会崩（EXC_BAD_ACCESS），改用 OF_LookupSDKHandler 定向读
+    // 璇存槑锛氬叏閲忛潤鎬佸瓧娈垫壂鎻忎細宕╋紙EXC_BAD_ACCESS锛夛紝鏀圭敤 OF_LookupSDKHandler 瀹氬悜璇?
 }
 
-/* v121: 直接用给定的 this 指针调用 onInitSuccess，绕开会崩的字段扫描 */
+/* v121: 鐩存帴鐢ㄧ粰瀹氱殑 this 鎸囬拡璋冪敤 onInitSuccess锛岀粫寮€浼氬穿鐨勫瓧娈垫壂鎻?*/
 static void OF_FireQuickListenerOn(void *self, void **out_exc) {
     if (out_exc) *out_exc = NULL;
     if (!g_ql_init_method) { oflog(@"QL fire: no method"); return; }
@@ -826,8 +820,8 @@ static void OF_TryConcreteInitSuccess(void) {
                 if (pc == 0 && !is_static && !is_abstract) { conv = m; break; }
             }
             if (!conv) continue;
-            /* v125: 只处理 QuickSDK* 类。v124 实测：遍历到别的类时进程会死，
-               所以这里明确跳过，避免再次崩在未知类上。 */
+            /* v125: 鍙鐞?QuickSDK* 绫汇€倂124 瀹炴祴锛氶亶鍘嗗埌鍒殑绫绘椂杩涚▼浼氭锛?
+               鎵€浠ヨ繖閲屾槑纭烦杩囷紝閬垮厤鍐嶆宕╁湪鏈煡绫讳笂銆?*/
             if (strstr(kn, "QuickSDK") == NULL) {
                 oflog(@"CONC skip non-QuickSDK class %s", kn);
                 continue;
@@ -835,7 +829,7 @@ static void OF_TryConcreteInitSuccess(void) {
             candidates++;
             oflog(@"CONC candidate %s.onInitSuccess method=%p", kn, conv);
 
-            /* v125: QuickSDK_cn_ios 实测 statics=0，没有单例可用 → hook .ctor 抓实例 */
+            /* v125: QuickSDK_cn_ios 瀹炴祴 statics=0锛屾病鏈夊崟渚嬪彲鐢?鈫?hook .ctor 鎶撳疄渚?*/
             if (strcmp(kn, "QuickSDK_cn_ios") == 0 && !g_qsdk_orig_ctor) {
                 void *itc = NULL, *mc;
                 while ((mc = cm(cls, &itc)) != NULL) {
@@ -851,8 +845,8 @@ static void OF_TryConcreteInitSuccess(void) {
                 }
             }
 
-            /* v123: 扫这个类所有「引用类型」静态字段（按字段类型过滤，读 static 值不崩），
-               记录名字与对象类名；对象类名等于声明类（或其派生）才调用 */
+            /* v123: 鎵繖涓被鎵€鏈夈€屽紩鐢ㄧ被鍨嬨€嶉潤鎬佸瓧娈碉紙鎸夊瓧娈电被鍨嬭繃婊わ紝璇?static 鍊间笉宕╋級锛?
+               璁板綍鍚嶅瓧涓庡璞＄被鍚嶏紱瀵硅薄绫诲悕绛変簬澹版槑绫伙紙鎴栧叾娲剧敓锛夋墠璋冪敤 */
             if (cfields && fname && fflags && fstatic && oclass && invoke) {
                 typedef void *(*of_ftype_fn)(void *);
                 typedef int (*of_ttype_fn)(void *);
@@ -871,7 +865,7 @@ static void OF_TryConcreteInitSuccess(void) {
                     if (!ftype || !ttype) continue;
                     void *ft = ftype(f);
                     int tt = ft ? ttype(ft) : -1;
-                    /* 只要引用类型：CLASS=0x12 OBJECT=0x1c SZARRAY=0x1d ARRAY=0x14 GENERICINST=0x15 */
+                    /* 鍙寮曠敤绫诲瀷锛欳LASS=0x12 OBJECT=0x1c SZARRAY=0x1d ARRAY=0x14 GENERICINST=0x15 */
                     if (tt != 0x12 && tt != 0x1c && tt != 0x1d && tt != 0x14 && tt != 0x15) continue;
 
                     unsigned char buf[16];
@@ -899,7 +893,7 @@ static void OF_TryConcreteInitSuccess(void) {
                 }
                 oflog(@"CONC  %s statics=%d matched=%d", kn, nstat, nobj);
 
-                /* v124 diagnostic: 该类 .ctor 的 MethodInfo 与首指针（0 表示还没 JIT 编译） */
+                /* v124 diagnostic: 璇ョ被 .ctor 鐨?MethodInfo 涓庨鎸囬拡锛? 琛ㄧず杩樻病 JIT 缂栬瘧锛?*/
                 {
                     void *it3 = NULL, *mm;
                     while ((mm = cm(cls, &it3)) != NULL) {
@@ -1065,7 +1059,7 @@ static void OF_FindSdkInit(void) {
                 if (!mn2) continue;
                 if (strcmp(mn2, "onInitSuccess") == 0 || strcmp(mn2, "OnInitSuccess") == 0) {
                     uint32_t pc = mpc ? mpc(m) : 0;
-                    /* v121: 先取证 —— 这个方法是 static 还是 instance，有没有参数 */
+                    /* v121: 鍏堝彇璇?鈥斺€?杩欎釜鏂规硶鏄?static 杩樻槸 instance锛屾湁娌℃湁鍙傛暟 */
                     typedef uint32_t (*of_mflags_fn)(void *, uint32_t *);
                     of_mflags_fn mfl = (of_mflags_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_flags");
                     uint32_t iflags = 0;
@@ -1882,7 +1876,7 @@ static NSString *TailOfFile(NSString *path, NSUInteger lines) {
     _title.numberOfLines = 2;
     _title.font = [UIFont boldSystemFontOfSize:13];
     _title.textColor = [UIColor colorWithRed:0.45 green:1.0 blue:0.65 alpha:1.0];
-    _title.text = @"OverField · 本机服务端启动中…";
+    _title.text = @"OverField 路 鏈満鏈嶅姟绔惎鍔ㄤ腑鈥?;
     [self addSubview:_title];
 
     _text = [[UITextView alloc] initWithFrame:CGRectMake(10, 82, frame.size.width - 20, frame.size.height - 132)];
@@ -1896,7 +1890,7 @@ static NSString *TailOfFile(NSString *path, NSUInteger lines) {
 
     UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(16, frame.size.height - 34, frame.size.width - 32, 24)];
     hint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
-    hint.text = @"轻点关闭日志（12 秒后自动关闭）";
+    hint.text = @"杞荤偣鍏抽棴鏃ュ織锛?2 绉掑悗鑷姩鍏抽棴锛?;
     hint.textAlignment = NSTextAlignmentCenter;
     hint.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
     hint.font = [UIFont systemFontOfSize:10];
