@@ -436,6 +436,9 @@ static void OF_ScanInstanceFieldsForQL(void *obj, const char *who) {
     typedef void *(*of_obj_get_class_fn)(void *);
     typedef const char *(*of_class_get_name_fn)(void *);
 
+    typedef void *(*of_field_type_fn)(void *);
+    typedef int (*of_type_type_fn)(void *);
+
     of_class_of_fn oclass = (of_class_of_fn)dlsym(RTLD_DEFAULT, "il2cpp_object_get_class");
     of_class_fields_fn cf = (of_class_fields_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_fields");
     of_field_name_fn fname = (of_field_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_get_name");
@@ -443,6 +446,8 @@ static void OF_ScanInstanceFieldsForQL(void *obj, const char *who) {
     of_field_get_fn fget = (of_field_get_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_get_value");
     of_obj_get_class_fn ocname = (of_obj_get_class_fn)dlsym(RTLD_DEFAULT, "il2cpp_object_get_class");
     of_class_get_name_fn kname = (of_class_get_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_name");
+    of_field_type_fn ftype = (of_field_type_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_get_type");
+    of_type_type_fn ttype = (of_type_type_fn)dlsym(RTLD_DEFAULT, "il2cpp_type_get_type");
     if (!oclass || !cf || !fname || !fflags || !fget || !ocname || !kname) {
         oflog(@"QL[R-D] symbols missing oclass=%p fget=%p", oclass, fget);
         return;
@@ -455,8 +460,17 @@ static void OF_ScanInstanceFieldsForQL(void *obj, const char *who) {
     while ((f = cf(cls, &fit)) != NULL) {
         int fl = fflags(f);
         if (fl & 0x10) continue;                 // 只看实例字段
-        void *val = NULL;
-        fget(f, obj, &val);
+        /* v118: 先判类型，只读引用类型字段；值类型用 8 字节缓冲读会越界崩溃 */
+        if (ftype && ttype) {
+            void *t = ftype(f);
+            int tt = t ? ttype(t) : -1;
+            /* CLASS=0x12 ARRAY=0x14 GENERICINST=0x15 OBJECT=0x1c SZARRAY=0x1d */
+            if (tt != 0x12 && tt != 0x14 && tt != 0x15 && tt != 0x1c && tt != 0x1d) continue;
+        }
+        unsigned char buf[64];
+        memset(buf, 0, sizeof(buf));
+        fget(f, obj, buf);
+        void *val = *(void **)buf;
         if (!val) continue;
         n++;
         void *k2 = ocname(val);
@@ -2096,7 +2110,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v34 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v118 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
