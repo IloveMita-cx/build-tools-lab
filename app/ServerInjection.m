@@ -425,8 +425,25 @@ static void OF_LookupSDKHandler(void) {
     }
 }
 
+/* v120: 我们的 pthread 不是 IL2CPP 创建的，直接调 il2cpp API 会崩。
+   IL2CPP 要求外部线程先 il2cpp_thread_attach，否则字段/对象访问没有托管 TLS。 */
+static void OF_IL2CPP_Attach(void) {
+    static __thread int done = 0;
+    if (done) return;
+    done = 1;
+    typedef void *(*of_domain_get_fn)(void);
+    typedef void *(*of_thread_attach_fn)(void *);
+    of_domain_get_fn dg = (of_domain_get_fn)dlsym(RTLD_DEFAULT, "il2cpp_domain_get");
+    of_thread_attach_fn at = (of_thread_attach_fn)dlsym(RTLD_DEFAULT, "il2cpp_thread_attach");
+    if (!dg || !at) { oflog(@"IL2CPP attach symbols missing dg=%p at=%p", dg, at); return; }
+    void *dom = dg();
+    if (!dom) { oflog(@"IL2CPP domain null, skip attach"); return; }
+    void *th = at(dom);
+    oflog(@"IL2CPP thread attached dom=%p thread=%p", dom, th);
+}
 static void OF_ScanInstanceFieldsForQL(void *obj, const char *who) {
     if (!obj || g_ql_self) return;
+    OF_IL2CPP_Attach();
 
     typedef void *(*of_class_of_fn)(void *);
     typedef void *(*of_class_fields_fn)(void *, void **);
@@ -2127,7 +2144,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v119 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v120 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
