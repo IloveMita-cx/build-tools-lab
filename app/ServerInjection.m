@@ -374,6 +374,7 @@ static void OF_ScanInstanceFieldsForQL(void *obj, const char *who);
 
 // ---- safe, targeted lookup: SDKHandler -> ._instance -> instance fields -> QuickListener ----
 static void OF_LookupSDKHandler(void) {
+    static void OF_FireQuickListenerOn(void *self, void **out_exc);
     if (g_ql_self) return;
 
     typedef const void **(*of_asms_fn)(void *, size_t *);
@@ -419,7 +420,14 @@ static void OF_LookupSDKHandler(void) {
             if (!inst) continue;
 
             g_sdkhandler_inst = inst;
-            OF_ScanInstanceFieldsForQL(inst, "SDKHandler*");
+            /* v121: 这版 il2cpp 上实例字段扫描必崩，改用 SDKHandler 实例直接当 this 试调用 */
+            if (!g_ql_init_method) {
+                oflog(@"QL[R-E] no init method yet, skip fire");
+            } else {
+                void *exc2 = NULL;
+                OF_FireQuickListenerOn(inst, &exc2);
+                oflog(@"QL[R-E] fired on SDKHandler inst exc=%p", exc2);
+            }
             if (g_ql_self) return;
         }
     }
@@ -689,6 +697,19 @@ static void OF_HookQuickListener(void) {
     // 说明：全量静态字段扫描会崩（EXC_BAD_ACCESS），改用 OF_LookupSDKHandler 定向读
 }
 
+/* v121: 直接用给定的 this 指针调用 onInitSuccess，绕开会崩的字段扫描 */
+static void OF_FireQuickListenerOn(void *self, void **out_exc) {
+    if (out_exc) *out_exc = NULL;
+    if (!g_ql_init_method) { oflog(@"QL fire: no method"); return; }
+    typedef void *(*of_runtime_invoke_fn)(void *, void *, void **, void **);
+    of_runtime_invoke_fn invoke = (of_runtime_invoke_fn)dlsym(RTLD_DEFAULT, "il2cpp_runtime_invoke");
+    if (!invoke) { oflog(@"QL fire: invoke missing"); return; }
+    void *exc = NULL;
+    oflog(@"QL fire-on self=%p method=%p", self, g_ql_init_method);
+    invoke(g_ql_init_method, self, NULL, &exc);
+    oflog(@"QL fire-on returned exc=%p", exc);
+    if (out_exc) *out_exc = exc;
+}
 static void OF_FireQuickListener(void) {
     if (g_ql_done) return;
     if (!g_ql_self) return;
@@ -2144,7 +2165,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v120 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v121 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
