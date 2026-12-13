@@ -1,4 +1,4 @@
-﻿// Injected into the game:
+// Injected into the game:
 //  1. boots the local game server (python) + dispatch mock, in-process
 //  2. redirects the client's official hostnames to 127.0.0.1 and port 80 -> 18881
 //  3. shows an on-screen log overlay until the gateway is up (or a tap)
@@ -377,7 +377,7 @@ static void OF_LookupSDKHandler(void) {
     if (g_ql_self) return;
 
     typedef const void **(*of_asms_fn)(void *, size_t *);
-    /* of_img_class_count_fn / of_img_class_fn 宸插湪涓婃柟瀹氫箟 */
+    /* of_img_class_count_fn / of_img_class_fn 已在上方定义 */
     typedef const char *(*of_class_get_name_fn)(void *);
     typedef void *(*of_class_get_field_fn)(void *, const char *);
     typedef void (*of_field_static_get_fn)(void *, void *);
@@ -456,7 +456,7 @@ static void OF_ScanInstanceFieldsForQL(void *obj, const char *who) {
     void *cls = oclass(obj);
     if (!cls) return;
 
-    /* v119: 娌℃湁绫诲瀷淇℃伅鏃剁粷涓嶈鍊硷紙v117/v118 閮芥鍦ㄨ鍊间笂锛夛紝鍙?dump 瀛楁鍚?*/
+    /* v119: no type info -> never read values (v117/v118 both crashed on value reads) */
     int have_types = (ftype && ttype) ? 1 : 0;
     oflog(@"QL[R-D] %s: typeinfo=%d ftype=%p ttype=%p", who, have_types, ftype, ttype);
 
@@ -464,7 +464,7 @@ static void OF_ScanInstanceFieldsForQL(void *obj, const char *who) {
     void *fit = NULL, *f;
     while ((f = cf(cls, &fit)) != NULL) {
         int fl = fflags(f);
-        if (fl & 0x10) continue;                 // 鍙湅瀹炰緥瀛楁
+        if (fl & 0x10) continue;                 // instance fields only
         const char *fn = (const char *)fname(f);
         if (!fn) fn = "?";
         n++;
@@ -485,7 +485,7 @@ static void OF_ScanInstanceFieldsForQL(void *obj, const char *who) {
         fget(f, obj, buf);
         void *val = *(void **)buf;
 
-        /* 鎸囬拡鍚堢悊鎬ф鏌ワ細瀵归綈銆侀潪绌恒€佽惤鍦ㄤ竴涓悎鐞嗙殑鐢ㄦ埛绌洪棿鑼冨洿 */
+        /* pointer sanity: aligned, non-null, plausible user-space range */
         uintptr_t iv = (uintptr_t)val;
         if (iv < 0x10000000ULL || iv > 0x800000000000ULL || (iv & 7)) continue;
         if (!val) continue;
@@ -507,11 +507,11 @@ static void OF_ScanInstanceFieldsForQL(void *obj, const char *who) {
 
 static void OF_ScanAllStaticsForQL(void *quickListenerClass) {
     if (g_ql_self) return;
-    if (g_ql_scan_done > 12) return;         // 鏈€澶氭壂 13 杞紙绾?1 鍒嗛挓鍐咃級
+    if (g_ql_scan_done > 12) return;         // 最多扫 13 轮（约 1 分钟内）
     g_ql_scan_done++;
 
     typedef const void **(*of_asms_fn)(void *, size_t *);
-    /* of_img_class_count_fn / of_img_class_fn 宸插湪涓婃柟瀹氫箟锛屽嬁閲嶅 typedef */
+    /* of_img_class_count_fn / of_img_class_fn 已在上方定义，勿重复 typedef */
     typedef void *(*of_class_fields_fn)(void *, void **);
     typedef const char *(*of_field_name_fn)(void *);
     typedef int (*of_field_flags_fn)(void *);
@@ -550,7 +550,7 @@ static void OF_ScanAllStaticsForQL(void *quickListenerClass) {
             void *fit = NULL, *f;
             while ((f = cf(cls, &fit)) != NULL) {
                 int fl = fflags(f);
-                if ((fl & 0x10) == 0) continue;          // 鍙湅 static
+                if ((fl & 0x10) == 0) continue;          // 只看 static
                 void *val = NULL;
                 fget(f, &val);
                 if (!val) continue;
@@ -669,7 +669,8 @@ static void OF_HookQuickListener(void) {
 
     if (mDev || mDevf || g_ql_orig_ctor) g_ql_hooks = 1;
 
-    // 璇存槑锛氬叏閲忛潤鎬佸瓧娈垫壂鎻忎細宕╋紙EXC_BAD_ACCESS锛夛紝鏀圭敤 OF_LookupSDKHandler 瀹氬悜璇?}
+    // 说明：全量静态字段扫描会崩（EXC_BAD_ACCESS），改用 OF_LookupSDKHandler 定向读
+}
 
 static void OF_FireQuickListener(void) {
     if (g_ql_done) return;
@@ -1625,7 +1626,7 @@ static NSString *TailOfFile(NSString *path, NSUInteger lines) {
     _title.numberOfLines = 2;
     _title.font = [UIFont boldSystemFontOfSize:13];
     _title.textColor = [UIColor colorWithRed:0.45 green:1.0 blue:0.65 alpha:1.0];
-    _title.text = @"OverField 路 鏈満鏈嶅姟绔惎鍔ㄤ腑鈥?;
+    _title.text = @"OverField · 本机服务端启动中…";
     [self addSubview:_title];
 
     _text = [[UITextView alloc] initWithFrame:CGRectMake(10, 82, frame.size.width - 20, frame.size.height - 132)];
@@ -1639,7 +1640,7 @@ static NSString *TailOfFile(NSString *path, NSUInteger lines) {
 
     UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(16, frame.size.height - 34, frame.size.width - 32, 24)];
     hint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
-    hint.text = @"杞荤偣鍏抽棴鏃ュ織锛?2 绉掑悗鑷姩鍏抽棴锛?;
+    hint.text = @"轻点关闭日志（12 秒后自动关闭）";
     hint.textAlignment = NSTextAlignmentCenter;
     hint.textColor = [UIColor colorWithWhite:0.55 alpha:1.0];
     hint.font = [UIFont systemFontOfSize:10];
