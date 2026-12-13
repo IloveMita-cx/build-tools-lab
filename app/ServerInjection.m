@@ -792,15 +792,28 @@ static void OF_TryConcreteInitSuccess(void) {
             candidates++;
             oflog(@"CONC candidate %s.onInitSuccess method=%p", kn, conv);
 
-            /* look for a static singleton field on this class */
+            /* v123: 扫这个类所有「引用类型」静态字段（按字段类型过滤，读 static 值不崩），
+               记录名字与对象类名；对象类名等于声明类（或其派生）才调用 */
             if (cfields && fname && fflags && fstatic && oclass && invoke) {
+                typedef void *(*of_ftype_fn)(void *);
+                typedef int (*of_ttype_fn)(void *);
+                of_ftype_fn ftype = (of_ftype_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_get_type");
+                of_ttype_fn ttype = (of_ttype_fn)dlsym(RTLD_DEFAULT, "il2cpp_type_get_type");
+
+                int nstat = 0, nobj = 0;
                 void *fit = NULL, *f;
                 while ((f = cfields(cls, &fit)) != NULL) {
                     int ffl = fflags(f);
                     if (!(ffl & 0x0010)) continue;              /* static only */
                     const char *fn = (const char *)fname(f);
                     if (!fn) continue;
-                    if (strstr(fn, "instance") == NULL && strstr(fn, "Instance") == NULL) continue;
+                    nstat++;
+
+                    if (!ftype || !ttype) continue;
+                    void *ft = ftype(f);
+                    int tt = ft ? ttype(ft) : -1;
+                    /* 只要引用类型：CLASS=0x12 OBJECT=0x1c SZARRAY=0x1d ARRAY=0x14 GENERICINST=0x15 */
+                    if (tt != 0x12 && tt != 0x1c && tt != 0x1d && tt != 0x14 && tt != 0x15) continue;
 
                     unsigned char buf[16];
                     memset(buf, 0, sizeof(buf));
@@ -812,11 +825,11 @@ static void OF_TryConcreteInitSuccess(void) {
                     void *oc = oclass(obj);
                     if (!oc) continue;
                     const char *okn = (const char *)cname(oc);
+                    oflog(@"CONC  static %s.%s -> %p (%s)", kn, fn, obj, okn ? okn : "?");
                     if (!okn) continue;
-                    if (strcmp(okn, kn) != 0) {
-                        oflog(@"CONC  %s.%s -> %p (%s) skip", kn, fn, obj, okn);
-                        continue;
-                    }
+                    nobj++;
+
+                    if (strcmp(okn, kn) != 0) continue;
 
                     oflog(@"CONC  %s.%s -> %p  INVOKING", kn, fn, obj);
                     void *exc = NULL;
@@ -825,7 +838,7 @@ static void OF_TryConcreteInitSuccess(void) {
                     g_ql_done = 1;
                     return;
                 }
-                oflog(@"CONC  %s has no usable static instance field", kn);
+                oflog(@"CONC  %s statics=%d matched=%d", kn, nstat, nobj);
             }
         }
     }
@@ -2296,7 +2309,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v122 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v123 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
