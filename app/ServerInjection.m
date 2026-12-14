@@ -879,8 +879,13 @@ static void OF_TryConcreteInitSuccess(void) {
                         /* v127: 钩子挂上后一直没再构造（qsdk_inst 恒为 0）
                            → 自己造一个实例：object_new(cls) + invoke(.ctor, obj) + invoke(onInitSuccess, obj) */
                         if (!g_qsdk_inst) {
-                            void *obj = of_qsdk_new_instance(cls, mc, conv);
+                            // 先 object_new，再直接调“原始 .ctor”（绕过我们的钩子，避免构造途中就触发回调）
+                            void *obj = of_qsdk_new_instance(cls, NULL, NULL);
                             if (obj) {
+                                if (g_qsdk_orig_ctor) {
+                                    g_qsdk_orig_ctor(obj);
+                                    oflog(@"QSDK orig ctor returned");
+                                }
                                 g_qsdk_inst = obj;
                                 void *exc2 = NULL;
                                 of_qsdk_invoke_on(conv, obj, &exc2);
