@@ -410,6 +410,8 @@ static void OF_ScanInstanceFieldsForQL(void *obj, const char *who);
 // ---- safe, targeted lookup: SDKHandler -> ._instance -> instance fields -> QuickListener ----
 static void OF_FireQuickListenerOn(void *self, void **out_exc);
 static void OF_TryConcreteInitSuccess(void);
+static void *of_qsdk_new_instance(void *cls, void *ctorMethod, void *initMethod);
+static void of_qsdk_invoke_on(void *method, void *obj, void **out_exc);
 
 static void OF_LookupSDKHandler(void) {
     if (g_ql_self) return;
@@ -749,6 +751,35 @@ static void OF_FireQuickListenerOn(void *self, void **out_exc) {
      QuickListener.onInitSuccess(params=0)    flags=0x5c6  -> Abstract, has no body
      QuickSDK_cn_ios.onInitSuccess(params=0)  flags=0xc6   -> concrete implementation
 */
+/* v127: 构造一个 QuickSDK_cn_ios 实例并调用它的 onInitSuccess */
+static void *of_qsdk_new_instance(void *cls, void *ctorMethod, void *initMethod) {
+    (void)initMethod;
+    typedef void *(*of_new_fn)(void *);
+    typedef void *(*of_inv_fn)(void *, void *, void **, void **);
+    of_new_fn onew = (of_new_fn)dlsym(RTLD_DEFAULT, "il2cpp_object_new");
+    of_inv_fn inv = (of_inv_fn)dlsym(RTLD_DEFAULT, "il2cpp_runtime_invoke");
+    if (!onew || !inv) { oflog(@"QSDK object_new/invoke symbols missing"); return NULL; }
+    void *obj = onew(cls);
+    oflog(@"QSDK object_new -> %p", obj);
+    if (!obj) return NULL;
+    if (ctorMethod) {
+        void *exc = NULL;
+        inv(ctorMethod, obj, NULL, &exc);
+        oflog(@"QSDK ctor invoked exc=%p", exc);
+    }
+    return obj;
+}
+
+static void of_qsdk_invoke_on(void *method, void *obj, void **out_exc) {
+    if (out_exc) *out_exc = NULL;
+    typedef void *(*of_inv_fn)(void *, void *, void **, void **);
+    of_inv_fn inv = (of_inv_fn)dlsym(RTLD_DEFAULT, "il2cpp_runtime_invoke");
+    if (!inv || !method) return;
+    void *exc = NULL;
+    inv(method, obj, NULL, &exc);
+    if (out_exc) *out_exc = exc;
+}
+
 static void OF_TryConcreteInitSuccess(void) {
     static int done = 0;
     if (done || g_ql_done) return;
@@ -844,6 +875,19 @@ static void OF_TryConcreteInitSuccess(void) {
                             oflog(@"QSDK hooked .ctor orig=%p method=%p", g_qsdk_orig_ctor, conv);
                         else
                             oflog(@"QSDK patch .ctor FAILED");
+
+                        /* v127: 钩子挂上后一直没再构造（qsdk_inst 恒为 0）
+                           → 自己造一个实例：object_new(cls) + invoke(.ctor, obj) + invoke(onInitSuccess, obj) */
+                        if (!g_qsdk_inst) {
+                            void *obj = of_qsdk_new_instance(cls, mc, conv);
+                            if (obj) {
+                                g_qsdk_inst = obj;
+                                void *exc2 = NULL;
+                                of_qsdk_invoke_on(conv, obj, &exc2);
+                                oflog(@"QSDK onInitSuccess invoked exc=%p", exc2);
+                                if (!exc2) g_ql_done = 1;
+                            }
+                        }
                         break;
                     }
                 }
@@ -2382,7 +2426,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v126 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v127 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
