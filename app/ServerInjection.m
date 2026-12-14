@@ -261,8 +261,12 @@ typedef void *(*fn_method_from_name)(void *, const char *, int);
 static int OF_PatchMethod(void *methodInfo, void *replacement, void **outOrig) {
     if (!methodInfo) return 0;
     void **slot = (void **)methodInfo;   // methodPointer is the first field
-    uintptr_t page = (uintptr_t)slot & ~(uintptr_t)0xFFF;
-    if (mprotect((void *)page, 0x2000, PROT_READ | PROT_WRITE) != 0) {
+    /* v126: iOS arm64 页大小是 16KB（0x4000），不是 4KB。
+       之前用 0xFFF 对齐 → mprotect EINVAL(22)，钩子静默失败（v125 实测 QSDK patch FAILED）。 */
+    size_t psz = (size_t)sysconf(_SC_PAGESIZE);
+    if (psz == 0 || (psz & (psz - 1)) != 0) psz = 16384;
+    uintptr_t page = (uintptr_t)slot & ~(uintptr_t)(psz - 1);
+    if (mprotect((void *)page, psz, PROT_READ | PROT_WRITE) != 0) {
         oflog(@"IL2CPP mprotect failed errno=%d", errno);
         return 0;
     }
@@ -2378,7 +2382,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v125 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v126 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
