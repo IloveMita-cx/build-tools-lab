@@ -1307,6 +1307,13 @@ static void OF_SelfTestLoopback(void) {
 + (BOOL)canInitWithRequest:(NSURLRequest *)request {
     NSString *u = [[request URL] absoluteString];
     if (u == nil) return NO;
+    /* v128: 实测这个 NSURLProtocol 只会被 canInit 调用、startLoading 从不执行
+       （日志只有 can-init，没有 POST），请求被截住 10 秒后 -1001 超时。
+       而 18882 的本地 TCP 服务器自检是 200 OK，所以对它的请求直接放行。 */
+    if ([u containsString:@"127.0.0.1:18882"] || [u containsString:@"localhost:18882"]) {
+        oflog(@"MOCKPROTO bypass %@", u);
+        return NO;
+    }
     if ([u containsString:@"127.0.0.1"] || [u containsString:@"inutan.com"]) {
         oflog(@"MOCKPROTO can-init %@", u);
         return YES;
@@ -2431,7 +2438,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v127 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v128 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
