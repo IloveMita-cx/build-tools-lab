@@ -1609,6 +1609,31 @@ static void OF_KillProxy(void) {
     oflog(@"PROXY bypass installed");
 }
 
+static const void *kOFMockTaskKey = &kOFMockTaskKey;
+
+/* v130: NSURLSession 在这个进程里连 127.0.0.1 也超时（NSURLTEST 实证），
+   干脆不经网络：dataTask 返回一个「标记过的」真实 task，并立刻回调 200 响应；
+   resume 被 swizzle 后对标记 task 不做任何事（不会真的发请求）。 */
+static void OF_SwizzleTaskResume(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    Class cls = [NSURLSessionTask class];
+    SEL sel = @selector(resume);
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) { oflog(@"SESSWZ resume method missing"); return; }
+    IMP orig = method_getImplementation(m);
+    typedef void (*of_resume_fn)(id, SEL);
+    of_resume_fn origFn = (of_resume_fn)orig;
+    method_setImplementation(m, imp_implementationWithBlock(^(id self_) {
+        if (objc_getAssociatedObject(self_, kOFMockTaskKey)) {
+            return;
+        }
+        origFn(self_, sel);
+    }));
+    oflog(@"SESSWZ task-resume swizzled");
+}
+
 static void OF_SwizzleSession(void) {
     static BOOL done = NO;
     if (done) return;
@@ -1643,6 +1668,20 @@ static void OF_SwizzleSession(void) {
             }
             if (cb) cb(data, resp, err);
         };
+        /* v130: 不经网络直接回调 —— 只要目标是我们拦截的 SDK init 地址 */
+        if ([u containsString:@"/v2/system/init"] &&
+            ([u containsString:@"127.0.0.1:18882"] || [u containsString:@"inutan.com"])) {
+            NSURLSessionDataTask *task = origFn(self_, sel, req, wrapped);
+            objc_setAssociatedObject(task, kOFMockTaskKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            NSData *data = [@"{\"resultCode\":\"0\",\"msg\":\"success\",\"data\":{}}" dataUsingEncoding:NSUTF8StringEncoding];
+            NSHTTPURLResponse *resp = [[NSHTTPURLResponse alloc] initWithURL:[req URL]
+                                                                 statusCode:200
+                                                                HTTPVersion:@"HTTP/1.1"
+                                                               headerFields:@{@"Content-Type": @"application/json"}];
+            oflog(@"SESSWZ fake200 %@ len=%lu", u, (unsigned long)data.length);
+            dispatch_async(dispatch_get_main_queue(), ^{ wrapped(data, resp, nil); });
+            return task;
+        }
         return origFn(self_, sel, req, wrapped);
     };
     method_setImplementation(m, imp_implementationWithBlock(block));
@@ -2355,7 +2394,7 @@ static void *MonitorThread(void *arg) {
     SampleMainThread();
             if (tick >= 2 && tick <= 8) SampleAllThreads();
             if (tick >= 5 && !g_il2cpp_ready) OF_InstallIl2CppHooks();
-            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_InstallMockProtocol(); OF_StartMock82(); OF_StartMock82v6(); OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
+            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_InstallMockProtocol(); OF_StartMock82(); OF_StartMock82v6(); OF_SwizzleSession(); OF_SwizzleTaskResume(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
             if (tick == 8) OF_SelfTestLoopback();
             if (tick == 9) OF_NSURLSelfTest();
             if (tick >= 10 && !g_sdk_invoked) OF_FindSdkInit();
@@ -2458,7 +2497,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v129 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v130 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
