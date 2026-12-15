@@ -1294,6 +1294,25 @@ static void OF_SelfTestLoopback(void) {
     pthread_detach(th);
 }
 
+/* v129: 用 NSURLSession 自己请求一次本地 18882，看是不是「NSURLSession 在这进程里连不上 loopback」 */
+static void OF_NSURLSelfTest(void) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSURL *u = [NSURL URLWithString:@"http://127.0.0.1:18882/v2/system/init"];
+        NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:u];
+        r.HTTPMethod = @"POST";
+        r.HTTPBody = [@"{}" dataUsingEncoding:NSUTF8StringEncoding];
+        r.timeoutInterval = 8;
+        NSURLSessionDataTask *t = [[NSURLSession sharedSession] dataTaskWithRequest:r
+            completionHandler:^(NSData *d, NSURLResponse *resp, NSError *err) {
+                NSInteger code = [(NSHTTPURLResponse *)resp statusCode];
+                NSString *body = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : @"";
+                oflog(@"NSURLTEST code=%ld err=%@ len=%lu body=%.120@",
+                      (long)code, err ? err.localizedDescription : @"(nil)", (unsigned long)d.length, body);
+            }];
+        [t resume];
+    });
+}
+
 // ---- proxy diagnostics + bypass ----
 #import <CFNetwork/CFProxySupport.h>
 
@@ -1394,9 +1413,9 @@ static void OF_InstallMockProtocol(void) {
     static BOOL done = NO;
     if (done) return;
     done = YES;
-    BOOL ok = [NSURLProtocol registerClass:[OF_MockProtocol class]];
-    oflog(@"MOCKPROTO registered=%d", (int)ok);
-    OF_InjectProtocolClass();
+    /* v129: v128 放行 18882 后请求仍 -1001，且没有一条 MOCK82 conn 日志。
+       先把 NSURLProtocol 注册与 protocolClasses 注入整个停掉，看 NSURLSession 本身能否走通。 */
+    oflog(@"MOCKPROTO disabled (v129 self-test)");
 }
 
 static void OF_ForceForegroundSession(void) {
@@ -2338,6 +2357,7 @@ static void *MonitorThread(void *arg) {
             if (tick >= 5 && !g_il2cpp_ready) OF_InstallIl2CppHooks();
             if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_InstallMockProtocol(); OF_StartMock82(); OF_StartMock82v6(); OF_SwizzleSession(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
             if (tick == 8) OF_SelfTestLoopback();
+            if (tick == 9) OF_NSURLSelfTest();
             if (tick >= 10 && !g_sdk_invoked) OF_FindSdkInit();
             if (tick >= 2) OF_HookQuickListener();
             if (tick >= 10 && !g_ql_self && (tick % 5 == 0)) OF_LookupSDKHandler();
@@ -2438,7 +2458,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v128 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v129 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
