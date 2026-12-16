@@ -44,10 +44,16 @@ static void oflog(NSString *fmt, ...) {
     va_end(ap);
     NSLog(@"[OFHOST] %@", line);
     if (!gMainLog) return;
-    NSString *text = [NSString stringWithFormat:@"[OFHOST] %@\n", line];
-    NSString *old = [NSString stringWithContentsOfFile:gMainLog encoding:NSUTF8StringEncoding error:nil];
-    [(old ? [old stringByAppendingString:text] : text) writeToFile:gMainLog atomically:YES
-                                                        encoding:NSUTF8StringEncoding error:nil];
+    /* v147: 原来「读整个文件→拼接→原子写回」，日志到 7 MB 后每行都要重写 7 MB，
+       SDKDUMP 一次 400 行等于几 GB 写入，拖慢并可能导致内存警告/被杀。改为追加写。 */
+    static pthread_mutex_t m = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&m);
+    FILE *f = fopen([gMainLog UTF8String], "a");
+    if (f) {
+        fprintf(f, "[OFHOST] %s\n", [line UTF8String]);
+        fclose(f);
+    }
+    pthread_mutex_unlock(&m);
 }
 
 // ---------------------------------------------------------------- dns / socket redirect
@@ -1216,7 +1222,8 @@ static void OF_FindSdkInit(void) {
             if (strstr(kn, "SDK") != NULL || strstr(kn, "Sdk") != NULL) {
                 if (reported < 24) { reported++; oflog(@"SDKINIT class %s", kn); }
             }
-            if (g_dump_lines < 400 &&
+            /* v147: 关掉 SDKDUMP（已经拿到类/字段/方法名；它每 tick 跑一次、每次几百行日志，纯拖慢） */
+            if (0 && g_dump_lines < 400 &&
                 (strstr(kn, "QuickSDK") != NULL || strcmp(kn, "SDKHandler") == 0 ||
                  strstr(kn, "InitResult") != NULL || strstr(kn, "InitResp") != NULL ||
                  strstr(kn, "InitData") != NULL || strstr(kn, "SystemInit") != NULL ||
@@ -2869,7 +2876,7 @@ static void OF_StartEarlyDispatch(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v146 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v147 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
