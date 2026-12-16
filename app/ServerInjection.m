@@ -2435,7 +2435,14 @@ static void OF_InstallScreenOffFlush(void) {
     oflog(@"screen-off flush installed (blanked=%d lock=%d)", token, token2);
 }
 
+static void OF_UncaughtHandler(NSException *e) {
+    oflog(@"UNCAUGHT %@: %@", e.name, e.reason);
+    NSArray *st = [e callStackSymbols];
+    for (NSUInteger i = 0; i < st.count && i < 40; i++) oflog(@"UNCAUGHT   %@", st[i]);
+}
+
 static void OF_InstallFlushObservers(void) {
+    NSSetUncaughtExceptionHandler(&OF_UncaughtHandler);
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     NSOperationQueue *mq = [NSOperationQueue mainQueue];
 
@@ -2593,7 +2600,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v135 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v136 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
