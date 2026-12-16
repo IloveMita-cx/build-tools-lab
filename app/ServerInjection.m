@@ -1790,11 +1790,44 @@ static void OF_SwizzleOneURLAPI(Class cls, SEL sel, const char *tag, int nargs) 
     if (nargs == 3) {
         /* imp_implementationWithBlock 的 block 形参不含 SEL：第一个是 self，其后是方法实参 */
         id (^blk)(id, id) = ^id(id s, id arg) {
-            NSString *u = nil;
-            if ([arg isKindOfClass:[NSURLRequest class]]) u = [[arg URL] absoluteString];
-            else if ([arg isKindOfClass:[NSURL class]]) u = [arg absoluteString];
-            if (u && ([u containsString:@"dsp-prod"] || [u containsString:@"inutan.com"]))
-                oflog(@"UWRAPI %s %@", tag, u);
+            if ([arg isKindOfClass:[NSURLRequest class]]) {
+                NSURLRequest *rq = (NSURLRequest *)arg;
+                NSString *u = [[rq URL] absoluteString];
+                if (u && [u containsString:@"inutan.com"]) {
+                    oflog(@"UWRAPI %s %@", tag, u);
+                    /* v142: UnityWebRequest 走的是 dataTaskWithRequest:（delegate 版）。
+                       把主机换成 127.0.0.1 保留端口，直接连本地 dispatch mock，绕开系统解析。 */
+                    NSURLComponents *c = [NSURLComponents componentsWithURL:[rq URL] resolvingAgainstBaseURL:NO];
+                    if (c) {
+                        if (c.port == nil) c.port = @18882;
+                        c.host = @"127.0.0.1";
+                        c.scheme = @"http";
+                        NSURL *nu = [c URL];
+                        if (nu) {
+                            NSMutableURLRequest *m2 = [rq mutableCopy];
+                            [m2 setURL:nu];
+                            oflog(@"UWRAPI rewrite -> %@", [nu absoluteString]);
+                            return ((id (*)(id, SEL, id))orig)(s, sel, m2);
+                        }
+                    }
+                }
+            } else if ([arg isKindOfClass:[NSURL class]]) {
+                NSString *u = [arg absoluteString];
+                if (u && [u containsString:@"inutan.com"]) {
+                    oflog(@"UWRAPI %s %@", tag, u);
+                    NSURLComponents *c = [NSURLComponents componentsWithURL:(NSURL *)arg resolvingAgainstBaseURL:NO];
+                    if (c) {
+                        if (c.port == nil) c.port = @18882;
+                        c.host = @"127.0.0.1";
+                        c.scheme = @"http";
+                        NSURL *nu = [c URL];
+                        if (nu) {
+                            oflog(@"UWRAPI rewrite -> %@", [nu absoluteString]);
+                            return ((id (*)(id, SEL, id))orig)(s, sel, nu);
+                        }
+                    }
+                }
+            }
             return ((id (*)(id, SEL, id))orig)(s, sel, arg);
         };
         method_setImplementation(m, imp_implementationWithBlock(blk));
@@ -1906,7 +1939,14 @@ static void OF_SwizzleURL(void) {
                 NSUInteger start = r.location + r.length;
                 NSUInteger end = sub.location + sub.length;
                 NSString *tail = [s substringFromIndex:end];
-                NSString *rewritten = [NSString stringWithFormat:@"http://127.0.0.1:18882%@", tail];
+                NSString *rewritten = nil;
+                if ([tail hasPrefix:@":"] && tail.length > 1) {
+                    /* 带端口的 URL（如 dsp-prod-of.inutan.com:18881）只换主机、保留端口，
+                       否则会拼出 http://127.0.0.1:18882:18881/... 这种无效地址 */
+                    rewritten = [NSString stringWithFormat:@"http://127.0.0.1%@", tail];
+                } else {
+                    rewritten = [NSString stringWithFormat:@"http://127.0.0.1:18882%@", tail];
+                }
                 oflog(@"URLSWZ %@ -> %@", s, rewritten);
                 return origFn(self_, @selector(URLWithString:), rewritten);
             }
@@ -2698,7 +2738,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v141 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v142 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
