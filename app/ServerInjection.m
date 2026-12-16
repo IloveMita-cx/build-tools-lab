@@ -122,6 +122,11 @@ static int my_getaddrinfo(const char *node, const char *service,
         return EAI_NONAME;
     }
 
+    {
+        static int dlog = 0;
+        if (dlog < 30) { dlog++; oflog(@"DNS redirect %s", node); }
+    }
+
     // Resolve via the system so freeaddrinfo() stays valid, then point it at loopback.
     int rc = real_gai("127.0.0.1", service ? service : "80", hints, res);
     if (rc != 0) return rc;
@@ -140,6 +145,33 @@ static int my_getaddrinfo(const char *node, const char *service,
 
     g_hit_game++;
     return 0;
+}
+
+/* v138: BestHTTP(C#) 的 DNS 可能走 gethostbyname 而不是 getaddrinfo，
+   于是 dsp-prod-of.inutan.com:18881 的 dispatch 请求解析失败超时。这里一并拦截。 */
+static struct hostent *my_gethostbyname(const char *name) {
+    typedef struct hostent *(*of_ghbn_fn)(const char *);
+    static of_ghbn_fn real = NULL;
+    if (!real) real = (of_ghbn_fn)dlsym(RTLD_NEXT, "gethostbyname");
+    if (name && (strstr(name, "inutan.com") != NULL ||
+                 strstr(name, "cloudfront.net") != NULL ||
+                 strstr(name, "bdurl.net") != NULL ||
+                 strstr(name, "oceanengine.com") != NULL)) {
+        static struct hostent he;
+        static char *addrs[2];
+        static uint32_t loop = 0;
+        oflog(@"GETHOST redirect %s -> 127.0.0.1", name);
+        loop = htonl(INADDR_LOOPBACK);
+        addrs[0] = (char *)&loop;
+        addrs[1] = NULL;
+        he.h_name = (char *)name;
+        he.h_aliases = NULL;
+        he.h_addrtype = AF_INET;
+        he.h_length = sizeof(loop);
+        he.h_addr_list = addrs;
+        return &he;
+    }
+    return real ? real(name) : NULL;
 }
 
 // 14.103.227.113 is the hard-coded dispatch host the client dials at startup.
@@ -1955,6 +1987,7 @@ static int my_connect(int fd, const struct sockaddr *addr, socklen_t len) {
     return (int)syscall(SYS_connect, fd, addr, len);
 }
 DYLD_INTERPOSE(my_getaddrinfo, getaddrinfo)
+DYLD_INTERPOSE(my_gethostbyname, gethostbyname)
 // Network.framework uses connectx() instead of connect(); intercept it too so the
 // hard-coded dispatch host still lands on our local mock.
 // Capture whatever the engine writes to stdout/stderr (Unity log, YooAsset errors).
@@ -2600,7 +2633,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v137 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v138 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
