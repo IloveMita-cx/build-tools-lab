@@ -1759,6 +1759,48 @@ static void OF_InstallDictTrace(void) {
     oflog(@"DICTTRACE installed on %d methods", swizzled);
 }
 
+/* v139: 探针 —— UnityWebRequest 走的是哪条 NSURLSession API？（我们只 swizzle 了
+   dataTaskWithRequest:completionHandler:，dispatch 的请求不在其中） */
+static void OF_SwizzleOneURLAPI(Class cls, SEL sel, const char *tag, int nargs) {
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) return;
+    IMP orig = method_getImplementation(m);
+    if (nargs == 3) {
+        id (^blk)(id, SEL, id) = ^id(id s, SEL ss, id arg) {
+            NSString *u = nil;
+            if ([arg isKindOfClass:[NSURLRequest class]]) u = [[arg URL] absoluteString];
+            else if ([arg isKindOfClass:[NSURL class]]) u = [arg absoluteString];
+            if (u && ([u containsString:@"dsp-prod"] || [u containsString:@"inutan.com"]))
+                oflog(@"UWRAPI %s %@", tag, u);
+            return ((id (*)(id, SEL, id))orig)(s, ss, arg);
+        };
+        method_setImplementation(m, imp_implementationWithBlock(blk));
+    } else if (nargs == 5) {
+        id (^blk)(id, SEL, id, id, id) = ^id(id s, SEL ss, id a1, id a2, id a3) {
+            NSString *u = nil;
+            if ([a1 isKindOfClass:[NSURLRequest class]]) u = [[a1 URL] absoluteString];
+            if (u && ([u containsString:@"dsp-prod"] || [u containsString:@"inutan.com"]))
+                oflog(@"UWRAPI %s %@", tag, u);
+            return ((id (*)(id, SEL, id, id, id))orig)(s, ss, a1, a2, a3);
+        };
+        method_setImplementation(m, imp_implementationWithBlock(blk));
+    }
+}
+
+static void OF_ProbeUnityWebRequestAPIs(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    Class c = [NSURLSession class];
+    OF_SwizzleOneURLAPI(c, @selector(dataTaskWithRequest:), "dataTaskWithRequest:", 3);
+    OF_SwizzleOneURLAPI(c, @selector(dataTaskWithURL:), "dataTaskWithURL:", 3);
+    OF_SwizzleOneURLAPI(c, @selector(uploadTaskWithRequest:fromData:completionHandler:),
+                        "uploadTaskWithRequest:fromData:completionHandler:", 5);
+    OF_SwizzleOneURLAPI(c, @selector(uploadTaskWithRequest:fromFile:completionHandler:),
+                        "uploadTaskWithRequest:fromFile:completionHandler:", 5);
+    oflog(@"UWRAPI probe installed");
+}
+
 static void OF_SwizzleSession(void) {
     static BOOL done = NO;
     if (done) return;
@@ -2530,7 +2572,7 @@ static void *MonitorThread(void *arg) {
     SampleMainThread();
             if (tick >= 2 && tick <= 8) SampleAllThreads();
             if (tick >= 5 && !g_il2cpp_ready) OF_InstallIl2CppHooks();
-            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_InstallMockProtocol(); OF_StartMock82(); OF_StartMock82v6(); OF_SwizzleSession(); OF_SwizzleTaskResume(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
+            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_InstallMockProtocol(); OF_StartMock82(); OF_StartMock82v6(); OF_SwizzleSession(); OF_SwizzleTaskResume(); OF_SwizzleURL(); OF_ProbeUnityWebRequestAPIs(); OF_StartPort80Forwarder(); }
             if (tick == 8) OF_SelfTestLoopback();
             if (tick == 9) OF_NSURLSelfTest();
             if (tick >= 10 && !g_sdk_invoked) OF_FindSdkInit();
@@ -2633,7 +2675,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v138 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v139 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
