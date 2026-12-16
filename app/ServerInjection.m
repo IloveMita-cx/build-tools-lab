@@ -2737,8 +2737,106 @@ static void SampleAllThreads(void) {
     // threads array intentionally leaked (mach_vm.h unavailable in the iOS SDK)
 }
 
+/* v143: 早启动的 dispatch mock（18881）。
+   游戏在 SDK init 后约 26 秒就请求 dsp-prod-of.inutan.com:18881 的 dispatch 配置，
+   而 python 里的 dispatch_mock 要等 python 引导（约 50-80 秒）后才监听 18881，
+   期间的请求全部超时 → 游戏弹「配置信息丢失」。这里用 C 先把 18881 占住并应答，
+   常量取自 dispatch_mock.py 的 tap 通道（channel=tap, gate 11001, log 21002）。 */
+static const char *OF_EarlyDispatchBody(const char *path) {
+    if (strstr(path, "/client_hot_update")) {
+        return "{\"status\":true,\"message\":\"success\","
+               "\"hotOssUrl\":\"http://127.0.0.1:18881/Resources\","
+               "\"currentVersion\":\"2026-10-21-14-05-50\",\"server\":\"cn_prod_main\","
+               "\"ssAppId\":\"3e9b196609224f889fbc769234200511\","
+               "\"ssServerUrl\":\"https://te-receiver-aws.thinkingdata.jp\","
+               "\"open_gm\":false,\"open_error_log\":false,\"open_netConnecting_log\":false,"
+               "\"ipAddress\":\"127.0.0.1\",\"payUrl\":\"http://150.5.131.114:19701\","
+               "\"isTestServer\":false,\"error_log_level\":2,\"server_id\":\"10001\",\"open_cs\":false}";
+    }
+    if (strstr(path, "/region_info")) {
+        return "{\"status\":true,\"message\":\"success\",\"gate_tcp_ip\":\"127.0.0.1\","
+               "\"gate_tcp_port\":11001,\"is_server_open\":true,\"text\":\"\","
+               "\"client_log_tcp_ip\":\"127.0.0.1\",\"client_log_tcp_port\":21002,"
+               "\"currentVersion\":\"2026-10-21-14-05-50\","
+               "\"photo_share_cdn_url\":\"https://cdn-of.inutan.com/photo\"}";
+    }
+    if (strstr(path, "/gate_info")) {
+        return "{\"gate_tcp_ip\":\"127.0.0.1\",\"gate_tcp_port\":11001}";
+    }
+    if (strstr(path, "/get_notice_list") || strstr(path, "/get_notice_url_list")) {
+        return "{\"status\":true,\"message\":\"success\",\"data\":[]}";
+    }
+    if (strstr(path, "/get_login_url_list")) {
+        return "";
+    }
+    return "{\"status\":true,\"message\":\"success\"}";
+}
+
+static void *OF_EarlyDispatchWorker(void *arg) {
+    int fd = (int)(intptr_t)arg;
+    char buf[8192];
+    struct timeval tv = { 2, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    if (n <= 0) { close(fd); return NULL; }
+    buf[n] = 0;
+    const char *body = "";
+    char *sp1 = strchr(buf, ' ');
+    if (sp1) {
+        char *p = sp1 + 1;
+        char *sp2 = strchr(p, ' ');
+        if (sp2) *sp2 = 0;
+        body = OF_EarlyDispatchBody(p);
+        oflog(@"EARLYDISP %s %s", p, body[0] ? "json" : "empty");
+    }
+    size_t blen = strlen(body);
+    char head[256];
+    snprintf(head, sizeof(head),
+             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
+             blen);
+    write(fd, head, strlen(head));
+    if (blen) write(fd, body, blen);
+    close(fd);
+    return NULL;
+}
+
+static void *OF_EarlyDispatchLoop(void *arg) {
+    int lfd = (int)(intptr_t)arg;
+    for (;;) {
+        int c = accept(lfd, NULL, NULL);
+        if (c < 0) { usleep(50000); continue; }
+        pthread_t th;
+        pthread_create(&th, NULL, OF_EarlyDispatchWorker, (void *)(intptr_t)c);
+        pthread_detach(th);
+    }
+    return NULL;
+}
+
+static void OF_StartEarlyDispatch(void) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) { oflog(@"EARLYDISP socket fail errno=%d", errno); return; }
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_len = sizeof(a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(18881);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(fd, (struct sockaddr *)&a, sizeof(a)) != 0) {
+        oflog(@"EARLYDISP bind fail errno=%d", errno); close(fd); return;
+    }
+    if (listen(fd, 16) != 0) {
+        oflog(@"EARLYDISP listen fail errno=%d", errno); close(fd); return;
+    }
+    pthread_t th;
+    pthread_create(&th, NULL, OF_EarlyDispatchLoop, (void *)(intptr_t)fd);
+    pthread_detach(th);
+    oflog(@"EARLYDISP listening on 127.0.0.1:18881");
+}
+
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v142 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v143 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
