@@ -1769,7 +1769,7 @@ static void OF_SwizzleSession(void) {
             objc_setAssociatedObject(task, kOFMockTaskKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             /* v132: 原生 SDK 里有个 makeDic_resultCode:resultMsg:resultSeq: 的构造器，
                说明响应顶层字段可能是 resultCode / resultMsg / resultSeq；先都带上。 */
-            NSData *data = [@"{\"resultCode\":\"0\",\"msg\":\"success\",\"resultMsg\":\"success\",\"resultSeq\":\"1\",\"result\":{},\"data\":{}}" dataUsingEncoding:NSUTF8StringEncoding];
+            NSData *data = [@"{\"resultCode\":\"0\",\"msg\":\"success\",\"resultMsg\":\"success\",\"resultSeq\":\"1\",\"result\":\"true\",\"data\":{}}" dataUsingEncoding:NSUTF8StringEncoding];
             NSHTTPURLResponse *resp = [[NSHTTPURLResponse alloc] initWithURL:[req URL]
                                                                  statusCode:200
                                                                 HTTPVersion:@"HTTP/1.1"
@@ -2600,7 +2600,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v136 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v137 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
