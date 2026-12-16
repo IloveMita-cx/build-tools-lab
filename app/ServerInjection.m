@@ -1672,6 +1672,61 @@ static void OF_SwizzleTaskResume(void) {
     oflog(@"SESSWZ task-resume swizzled");
 }
 
+/* v133: 跟踪 SDK 在处理 init 响应时到底读了哪些 NSDictionary 的 key
+   （只在 fake200 返回后的 3 秒窗口内记录，最多 400 条） */
+static volatile int g_trace_dict = 0;
+static volatile int g_trace_dict_n = 0;
+static void OF_TraceDictArm(void) {
+    g_trace_dict = 1;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)),
+                   dispatch_get_global_queue(0, 0), ^{ g_trace_dict = 0; });
+}
+
+static void OF_InstallDictTrace(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    int n = objc_getClassList(NULL, 0);
+    Class *cls = (Class *)malloc(sizeof(Class) * (n + 1));
+    if (!cls) return;
+    n = objc_getClassList(cls, n);
+    int swizzled = 0;
+    for (int i = 0; i < n; i++) {
+        Class c = cls[i];
+        Class sc = c; int isDict = 0;
+        while (sc) { if (sc == [NSDictionary class]) { isDict = 1; break; } sc = class_getSuperclass(sc); }
+        if (!isDict) continue;
+        SEL sels[2] = { @selector(objectForKey:), @selector(valueForKey:) };
+        for (int k = 0; k < 2; k++) {
+            SEL sel = sels[k];
+            unsigned int mc = 0;
+            Method *mlist = class_copyMethodList(c, &mc);
+            for (unsigned int j = 0; j < mc; j++) {
+                if (method_getName(mlist[j]) == sel) {
+                    IMP orig = method_getImplementation(mlist[j]);
+                    id (^blk)(id, SEL, id) = ^id(id self_, SEL s2, id key) {
+                        static volatile int inTr = 0;
+                        if (g_trace_dict && g_trace_dict_n < 400 && !inTr) {
+                            inTr = 1;
+                            g_trace_dict_n++;
+                            NSString *ks = [key isKindOfClass:[NSString class]] ? (NSString *)key : [key description];
+                            oflog(@"DICTKEY %s %@", class_getName(c), ks);
+                            inTr = 0;
+                        }
+                        return ((id (*)(id, SEL, id))orig)(self_, s2, key);
+                    };
+                    method_setImplementation(mlist[j], imp_implementationWithBlock(blk));
+                    swizzled++;
+                    break;
+                }
+            }
+            if (mlist) free(mlist);
+        }
+    }
+    free(cls);
+    oflog(@"DICTTRACE installed on %d methods", swizzled);
+}
+
 static void OF_SwizzleSession(void) {
     static BOOL done = NO;
     if (done) return;
@@ -1694,6 +1749,7 @@ static void OF_SwizzleSession(void) {
               NSStringFromClass([cfg2 class]), (int)[cfg2 isDiscretionary], [cfg2 timeoutIntervalForRequest]);
 
         void (^wrapped)(NSData *, NSURLResponse *, NSError *) = ^(NSData *data, NSURLResponse *resp, NSError *err) {
+            if (!err) OF_TraceDictArm();
             if (err) {
                 oflog(@"SESSWZ error %@ code=%ld domain=%@", u, (long)[err code], [err domain]);
             } else {
@@ -2434,7 +2490,7 @@ static void *MonitorThread(void *arg) {
     SampleMainThread();
             if (tick >= 2 && tick <= 8) SampleAllThreads();
             if (tick >= 5 && !g_il2cpp_ready) OF_InstallIl2CppHooks();
-            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_InstallMockProtocol(); OF_StartMock82(); OF_StartMock82v6(); OF_SwizzleSession(); OF_SwizzleTaskResume(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
+            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_InstallMockProtocol(); OF_StartMock82(); OF_StartMock82v6(); OF_SwizzleSession(); OF_SwizzleTaskResume(); OF_SwizzleURL(); OF_InstallDictTrace(); OF_StartPort80Forwarder(); }
             if (tick == 8) OF_SelfTestLoopback();
             if (tick == 9) OF_NSURLSelfTest();
             if (tick >= 10 && !g_sdk_invoked) OF_FindSdkInit();
@@ -2537,7 +2593,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v132 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v133 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
