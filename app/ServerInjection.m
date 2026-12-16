@@ -144,6 +144,24 @@ static int my_getaddrinfo(const char *node, const char *service,
     }
 
     g_hit_game++;
+    if (g_hit_game <= 40) {
+        int n = 0;
+        for (struct addrinfo *ai = *res; ai != NULL && n < 4; ai = ai->ai_next, n++) {
+            if (ai->ai_family == AF_INET) {
+                struct sockaddr_in *s4 = (struct sockaddr_in *)ai->ai_addr;
+                uint32_t ip4 = ntohl(s4->sin_addr.s_addr);
+                oflog(@"DNS result %s service=%s -> v4 %d.%d.%d.%d:%d",
+                      node, service ? service : "(null)",
+                      (int)(ip4 >> 24), (int)((ip4 >> 16) & 0xFF),
+                      (int)((ip4 >> 8) & 0xFF), (int)(ip4 & 0xFF),
+                      (int)ntohs(s4->sin_port));
+            } else if (ai->ai_family == AF_INET6) {
+                struct sockaddr_in6 *s6 = (struct sockaddr_in6 *)ai->ai_addr;
+                oflog(@"DNS result %s service=%s -> v6 :%d",
+                      node, service ? service : "(null)", (int)ntohs(s6->sin6_port));
+            }
+        }
+    }
     return 0;
 }
 
@@ -2675,7 +2693,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v139 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v140 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
