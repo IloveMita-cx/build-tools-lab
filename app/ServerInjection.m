@@ -2490,7 +2490,7 @@ static void *MonitorThread(void *arg) {
     SampleMainThread();
             if (tick >= 2 && tick <= 8) SampleAllThreads();
             if (tick >= 5 && !g_il2cpp_ready) OF_InstallIl2CppHooks();
-            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_InstallMockProtocol(); OF_StartMock82(); OF_StartMock82v6(); OF_SwizzleSession(); OF_SwizzleTaskResume(); OF_SwizzleURL(); OF_InstallDictTrace(); OF_StartPort80Forwarder(); }
+            if (tick == 6) { OF_LogProxySettings(); OF_KillProxy(); OF_ForceForegroundSession(); OF_InstallMockProtocol(); OF_StartMock82(); OF_StartMock82v6(); OF_SwizzleSession(); OF_SwizzleTaskResume(); OF_SwizzleURL(); OF_StartPort80Forwarder(); }
             if (tick == 8) OF_SelfTestLoopback();
             if (tick == 9) OF_NSURLSelfTest();
             if (tick >= 10 && !g_sdk_invoked) OF_FindSdkInit();
@@ -2593,7 +2593,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v134 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v135 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
