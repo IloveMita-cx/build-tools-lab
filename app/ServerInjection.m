@@ -129,7 +129,11 @@ static int my_getaddrinfo(const char *node, const char *service,
 
     // Resolve via the system so freeaddrinfo() stays valid, then point it at loopback.
     int rc = real_gai("127.0.0.1", service ? service : "80", hints, res);
-    if (rc != 0) return rc;
+    if (rc != 0) {
+        static int dlogf = 0;
+        if (dlogf < 20) { dlogf++; oflog(@"DNS fail %s service=%s rc=%d", node, service ? service : "(null)", rc); }
+        return rc;
+    }
 
     for (struct addrinfo *ai = *res; ai != NULL; ai = ai->ai_next) {
         if (ai->ai_family == AF_INET) {
@@ -1784,22 +1788,23 @@ static void OF_SwizzleOneURLAPI(Class cls, SEL sel, const char *tag, int nargs) 
     if (!m) return;
     IMP orig = method_getImplementation(m);
     if (nargs == 3) {
-        id (^blk)(id, SEL, id) = ^id(id s, SEL ss, id arg) {
+        /* imp_implementationWithBlock 的 block 形参不含 SEL：第一个是 self，其后是方法实参 */
+        id (^blk)(id, id) = ^id(id s, id arg) {
             NSString *u = nil;
             if ([arg isKindOfClass:[NSURLRequest class]]) u = [[arg URL] absoluteString];
             else if ([arg isKindOfClass:[NSURL class]]) u = [arg absoluteString];
             if (u && ([u containsString:@"dsp-prod"] || [u containsString:@"inutan.com"]))
                 oflog(@"UWRAPI %s %@", tag, u);
-            return ((id (*)(id, SEL, id))orig)(s, ss, arg);
+            return ((id (*)(id, SEL, id))orig)(s, sel, arg);
         };
         method_setImplementation(m, imp_implementationWithBlock(blk));
     } else if (nargs == 5) {
-        id (^blk)(id, SEL, id, id, id) = ^id(id s, SEL ss, id a1, id a2, id a3) {
+        id (^blk)(id, id, id, id) = ^id(id s, id a1, id a2, id a3) {
             NSString *u = nil;
             if ([a1 isKindOfClass:[NSURLRequest class]]) u = [[a1 URL] absoluteString];
             if (u && ([u containsString:@"dsp-prod"] || [u containsString:@"inutan.com"]))
                 oflog(@"UWRAPI %s %@", tag, u);
-            return ((id (*)(id, SEL, id, id, id))orig)(s, ss, a1, a2, a3);
+            return ((id (*)(id, SEL, id, id, id))orig)(s, sel, a1, a2, a3);
         };
         method_setImplementation(m, imp_implementationWithBlock(blk));
     }
@@ -2693,7 +2698,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v140 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v141 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
