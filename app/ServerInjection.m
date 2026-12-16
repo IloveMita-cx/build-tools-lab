@@ -2779,7 +2779,7 @@ static const char *OF_EarlyDispatchBody(const char *path) {
     if (strstr(path, "/client_hot_update")) {
         return "{\"status\":true,\"message\":\"success\","
                "\"hotOssUrl\":\"http://127.0.0.1:18881/Resources\","
-               "\"currentVersion\":\"2026-10-21-14-05-50\",\"server\":\"cn_prod_main\","
+               "\"currentVersion\":\"2026-10-21-14-01-40\",\"server\":\"cn_prod_main\","
                "\"ssAppId\":\"3e9b196609224f889fbc769234200511\","
                "\"ssServerUrl\":\"https://te-receiver-aws.thinkingdata.jp\","
                "\"open_gm\":false,\"open_error_log\":false,\"open_netConnecting_log\":false,"
@@ -2790,7 +2790,7 @@ static const char *OF_EarlyDispatchBody(const char *path) {
         return "{\"status\":true,\"message\":\"success\",\"gate_tcp_ip\":\"127.0.0.1\","
                "\"gate_tcp_port\":11001,\"is_server_open\":true,\"text\":\"\","
                "\"client_log_tcp_ip\":\"127.0.0.1\",\"client_log_tcp_port\":21002,"
-               "\"currentVersion\":\"2026-10-21-14-05-50\","
+               "\"currentVersion\":\"2026-10-21-14-01-40\","
                "\"photo_share_cdn_url\":\"https://cdn-of.inutan.com/photo\"}";
     }
     if (strstr(path, "/gate_info")) {
@@ -2869,7 +2869,7 @@ static void OF_StartEarlyDispatch(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v144 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v145 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
