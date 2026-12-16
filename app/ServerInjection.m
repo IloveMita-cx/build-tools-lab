@@ -1783,6 +1783,7 @@ static void OF_InstallDictTrace(void) {
 
 /* v139: 探针 —— UnityWebRequest 走的是哪条 NSURLSession API？（我们只 swizzle 了
    dataTaskWithRequest:completionHandler:，dispatch 的请求不在其中） */
+static const char *OF_EarlyDispatchBody(const char *path);
 static void OF_SwizzleOneURLAPI(Class cls, SEL sel, const char *tag, int nargs) {
     Method m = class_getInstanceMethod(cls, sel);
     if (!m) return;
@@ -1807,6 +1808,38 @@ static void OF_SwizzleOneURLAPI(Class cls, SEL sel, const char *tag, int nargs) 
                             NSMutableURLRequest *m2 = [rq mutableCopy];
                             [m2 setURL:nu];
                             oflog(@"UWRAPI rewrite -> %@", [nu absoluteString]);
+                            /* v144: NSURLSession 在这个进程里连 loopback 也超时（v129 NSURLTEST 实证）。
+                               改为进程内直接喂响应：建 task、标记让 resume 空操作，
+                               再把 EARLYDISP 的 JSON 通过 session 的 delegate 回调送进去。 */
+                            NSURLSessionDataTask *task = ((id (*)(id, SEL, id))orig)(s, sel, m2);
+                            if (task) {
+                                const char *cb = OF_EarlyDispatchBody([[nu path] UTF8String]);
+                                NSData *body = [NSData dataWithBytes:cb length:strlen(cb)];
+                                NSHTTPURLResponse *resp = [[NSHTTPURLResponse alloc]
+                                    initWithURL:nu statusCode:200 HTTPVersion:@"HTTP/1.1"
+                                    headerFields:@{@"Content-Type": @"application/json"}];
+                                objc_setAssociatedObject(task, kOFMockTaskKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                                id del = [s delegate];
+                                oflog(@"UWRAPI delegate %@ resp=%d data=%d done=%d",
+                                      del ? NSStringFromClass([del class]) : @"(nil)",
+                                      (int)[del respondsToSelector:@selector(URLSession:dataTask:didReceiveResponse:completionHandler:)],
+                                      (int)[del respondsToSelector:@selector(URLSession:dataTask:didReceiveData:)],
+                                      (int)[del respondsToSelector:@selector(URLSession:task:didCompleteWithError:)]);
+                                dispatch_async(dispatch_get_main_queue(), ^{
+                                    if ([del respondsToSelector:@selector(URLSession:dataTask:didReceiveResponse:completionHandler:)]) {
+                                        [(id<NSURLSessionDataDelegate>)del URLSession:s dataTask:task didReceiveResponse:resp
+                                            completionHandler:^(NSURLSessionResponseDisposition d) {}];
+                                    }
+                                    if ([del respondsToSelector:@selector(URLSession:dataTask:didReceiveData:)]) {
+                                        [(id<NSURLSessionDataDelegate>)del URLSession:s dataTask:task didReceiveData:body];
+                                    }
+                                    if ([del respondsToSelector:@selector(URLSession:task:didCompleteWithError:)]) {
+                                        [(id<NSURLSessionTaskDelegate>)del URLSession:s task:task didCompleteWithError:nil];
+                                    }
+                                });
+                                oflog(@"UWRAPI fake-resp %@ len=%lu", [nu absoluteString], (unsigned long)body.length);
+                                return task;
+                            }
                             return ((id (*)(id, SEL, id))orig)(s, sel, m2);
                         }
                     }
@@ -2836,7 +2869,7 @@ static void OF_StartEarlyDispatch(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v143 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v144 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
