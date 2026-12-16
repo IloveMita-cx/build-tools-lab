@@ -1074,6 +1074,37 @@ static void OF_TryInvokeQuickListener(void) {
     }
 }
 
+static int g_dump_lines = 0;
+
+/* v131: 只读名字（不读值，之前读值必崩）—— 把 Init/Result/QuickSDK/SDKHandler 相关的
+   类字段名和方法名打出来，用来找 /v2/system/init 响应应该带哪些字段。 */
+static void OF_DumpClassMembers(void *k, const char *kn) {
+    if (g_dump_lines > 400) return;
+    oflog(@"SDKDUMP class %s", kn); g_dump_lines++;
+    void *gfields = dlsym(RTLD_DEFAULT, "il2cpp_class_get_fields");
+    void *fname2 = dlsym(RTLD_DEFAULT, "il2cpp_field_get_name");
+    if (gfields && fname2) {
+        typedef void *(*of_cf_fn)(void *, void **);
+        typedef const char *(*of_fnm_fn)(void *);
+        void *fit = NULL, *f;
+        while ((f = ((of_cf_fn)gfields)(k, &fit)) != NULL && g_dump_lines < 400) {
+            const char *fnm = ((of_fnm_fn)fname2)(f);
+            oflog(@"SDKDUMP   field %s", fnm ? fnm : "?"); g_dump_lines++;
+        }
+    }
+    void *gmeth = dlsym(RTLD_DEFAULT, "il2cpp_class_get_methods");
+    void *mnm = dlsym(RTLD_DEFAULT, "il2cpp_method_get_name");
+    if (gmeth && mnm) {
+        typedef void *(*of_cm_fn)(void *, void **);
+        typedef const char *(*of_mnm_fn)(void *);
+        void *mit = NULL, *m2;
+        while ((m2 = ((of_cm_fn)gmeth)(k, &mit)) != NULL && g_dump_lines < 400) {
+            const char *mn2 = ((of_mnm_fn)mnm)(m2);
+            oflog(@"SDKDUMP   method %s", mn2 ? mn2 : "?"); g_dump_lines++;
+        }
+    }
+}
+
 static void OF_FindSdkInit(void) {
     static int tries = 0;
     if (g_sdk_invoked) return;
@@ -1130,6 +1161,13 @@ static void OF_FindSdkInit(void) {
             }
             if (strstr(kn, "SDK") != NULL || strstr(kn, "Sdk") != NULL) {
                 if (reported < 24) { reported++; oflog(@"SDKINIT class %s", kn); }
+            }
+            if (g_dump_lines < 400 &&
+                (strstr(kn, "QuickSDK") != NULL || strcmp(kn, "SDKHandler") == 0 ||
+                 strstr(kn, "InitResult") != NULL || strstr(kn, "InitResp") != NULL ||
+                 strstr(kn, "InitData") != NULL || strstr(kn, "SystemInit") != NULL ||
+                 strstr(kn, "InitInfo") != NULL || strstr(kn, "InitReq") != NULL)) {
+                OF_DumpClassMembers(k, kn);
             }
         }
     }
@@ -2497,7 +2535,7 @@ static void SampleAllThreads(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v130 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v131 %s %s", __DATE__, __TIME__); sleep(1); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
