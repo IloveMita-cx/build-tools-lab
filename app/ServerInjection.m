@@ -3002,9 +3002,17 @@ static void OF_UserInfoInvokeMain(void *method) {
             oflog(@"USERINFO set step snew %s", fn);
             void *s = snew(val);
             oflog(@"USERINFO set step snew ok %p", s);
-            fset(f, obj, &s);
-            oflog(@"USERINFO set %s = %s", fn, val);
-            setn++;
+            /* v158: il2cpp_field_set_value 会崩（v157 实测：snew 成功后无日志）→ 直接按字段偏移写指针 */
+            typedef size_t (*of_foff_fn)(void *);
+            of_foff_fn foff = (of_foff_fn)dlsym(RTLD_DEFAULT, "il2cpp_field_get_offset");
+            size_t off = foff ? foff(f) : 0;
+            if (off >= 16 && off < 4096) {
+                *(void **)((char *)obj + off) = s;
+                oflog(@"USERINFO set %s = %s (offset=%zu)", fn, val, off);
+                setn++;
+            } else {
+                oflog(@"USERINFO offset bad %zu for %s", off, fn);
+            }
         }
     }
     oflog(@"USERINFO step invoke setn=%d obj=%p inst=%p", setn, obj, (void *)g_qsdk_inst);
@@ -3118,7 +3126,7 @@ static void OF_FindLoginSuccess(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v157 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v158 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
