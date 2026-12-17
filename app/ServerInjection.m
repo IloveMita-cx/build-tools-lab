@@ -2718,6 +2718,7 @@ static void *MonitorThread(void *arg) {
             /* v122: instance-field scan crashes on this il2cpp build - never call it again */
             if (tick >= 12 && (tick % 4 == 0)) OF_TryConcreteInitSuccess();
             if (tick >= 14) OF_FireQuickListener();
+            if (tick >= 50 && !g_login_invoked) OF_FindLoginSuccess();
             if (tick == 14) { pthread_t t; pthread_create(&t, NULL, OF_SelfTestPorts, NULL); pthread_detach(t); }
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
@@ -2909,8 +2910,103 @@ static void OF_StartEarlyDispatch(void) {
     oflog(@"EARLYDISP listening on 127.0.0.1:18881");
 }
 
+/* v153: 原生 SDK 传给 C# onLoginSuccess 的 uid/username/token 一直为空（ClientLog 实证：
+   "QuickSDK_cn_ios onLoginSuccess uid:  username:  token:" 后游戏就循环 LoginSDK）。
+   这里直接从 il2cpp 调 QuickSDK_cn_ios.onLoginSuccess，把真值喂给游戏。
+   只在参数全是 System.String（3 个字符串 或 1 个 JSON 字符串）时才调用，其余情况只打日志。 */
+static volatile int g_login_invoked = 0;
+static void *g_login_method = NULL;
+static int g_login_pc = 0;
+static void OF_FindLoginSuccess(void) {
+    static int tries = 0;
+    static int logged = 0;
+    if (g_login_invoked) return;
+    if (++tries > 300) return;
+
+    of_domain_asms_fn asms = (of_domain_asms_fn)dlsym(RTLD_DEFAULT, "il2cpp_domain_get_assemblies");
+    of_img_class_count_fn cc = (of_img_class_count_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class_count");
+    of_img_class_fn cg = (of_img_class_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class");
+    of_class_methods_fn cm = (of_class_methods_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_methods");
+    of_method_name_fn mname = (of_method_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_name");
+    of_method_paramcount_fn mpc = (of_method_paramcount_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_param_count");
+    of_class_get_name_fn cname = (of_class_get_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_name");
+    fn_asm_image imgFn = (fn_asm_image)dlsym(RTLD_DEFAULT, "il2cpp_assembly_get_image");
+    if (!asms || !cc || !cg || !cm || !mname || !mpc || !cname || !imgFn) return;
+
+    typedef void *(*of_mp_fn)(void *, uint32_t);
+    typedef const char *(*of_tn_fn)(void *);
+    of_mp_fn mp = (of_mp_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_param");
+    of_tn_fn tn = (of_tn_fn)dlsym(RTLD_DEFAULT, "il2cpp_type_get_name");
+
+    size_t n = 0;
+    const void **asmv = asms(NULL, &n);
+    if (!asmv || n == 0) return;
+
+    for (size_t i = 0; i < n; i++) {
+        void *img = imgFn((void *)asmv[i]);
+        if (!img) continue;
+        size_t cn2 = cc(img);
+        for (size_t j = 0; j < cn2; j++) {
+            void *k = cg(img, j);
+            if (!k) continue;
+            const char *kn = (const char *)cname(k);
+            if (!kn) continue;
+            void *it = NULL, *m;
+            while ((m = cm(k, &it)) != NULL) {
+                const char *mn2 = mname(m);
+                if (!mn2) continue;
+                if (strcmp(mn2, "onLoginSuccess") != 0 && strcmp(mn2, "OnLoginSuccess") != 0) continue;
+                uint32_t pc = mpc ? mpc(m) : 0;
+                int isStr = (pc >= 1 && tn && mp);
+                if (!logged) {
+                    oflog(@"LOGINCB found %s.%s params=%u method=%p", kn, mn2, pc, m);
+                    if (tn && mp) {
+                        for (uint32_t q = 0; q < pc && q < 6; q++) {
+                            const char *tnm = tn(mp(m, q));
+                            oflog(@"LOGINCB   param[%u] %s", q, tnm ? tnm : "?");
+                        }
+                    }
+                    logged = 1;
+                }
+                if (isStr && pc <= 6) {
+                    for (uint32_t q = 0; q < pc; q++) {
+                        const char *tnm = tn(mp(m, q));
+                        if (!tnm || !strstr(tnm, "String")) { isStr = 0; break; }
+                    }
+                } else isStr = 0;
+
+                if (strcmp(kn, "QuickSDK_cn_ios") == 0 && isStr && (pc == 3 || pc == 1) && g_qsdk_inst) {
+                    g_login_method = m;
+                    g_login_pc = (int)pc;
+                    g_login_invoked = 1;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        typedef void *(*of_inv_fn)(void *, void *, void **, void **);
+                        typedef void *(*of_snew_fn)(const char *);
+                        of_inv_fn inv = (of_inv_fn)dlsym(RTLD_DEFAULT, "il2cpp_runtime_invoke");
+                        of_snew_fn snew = (of_snew_fn)dlsym(RTLD_DEFAULT, "il2cpp_string_new");
+                        if (!inv || !snew) { oflog(@"LOGINCB invoke symbols missing inv=%p snew=%p", inv, snew); return; }
+                        void *exc = NULL;
+                        if (g_login_pc == 3) {
+                            void *a[3];
+                            a[0] = snew("100001"); a[1] = snew("1"); a[2] = snew("mocktoken");
+                            inv(g_login_method, g_qsdk_inst, a, &exc);
+                        } else {
+                            const char *js = "{\"uid\":\"100001\",\"username\":\"1\",\"token\":\"mocktoken\",\"userToken\":\"mocktoken\",\"authToken\":\"mocktoken\",\"timeleft\":\"-1\"}";
+                            void *a[1];
+                            a[0] = snew(js);
+                            inv(g_login_method, g_qsdk_inst, a, &exc);
+                        }
+                        oflog(@"LOGINCB invoked pc=%d exc=%p", g_login_pc, exc);
+                    });
+                    return;
+                }
+            }
+        }
+    }
+}
+
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v152 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v153 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
