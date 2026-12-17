@@ -1973,7 +1973,7 @@ static void OF_SwizzleSession(void) {
             ([u containsString:@"127.0.0.1:18882"] || [u containsString:@"inutan.com"])) {
             NSURLSessionDataTask *task = origFn(self_, sel, req, wrapped);
             objc_setAssociatedObject(task, kOFMockTaskKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            NSData *data = [@"{\"resultCode\":\"0\",\"msg\":\"success\",\"resultMsg\":\"success\",\"resultSeq\":\"1\",\"result\":\"true\",\"data\":{}}" dataUsingEncoding:NSUTF8StringEncoding];
+            NSData *data = [@"{\"resultCode\":\"0\",\"msg\":\"success\",\"resultMsg\":\"success\",\"resultSeq\":\"1\",\"result\":\"true\",\"uid\":\"100001\",\"username\":\"1\",\"userName\":\"1\",\"token\":\"mocktoken\",\"userToken\":\"mocktoken\",\"authToken\":\"mocktoken\",\"timeleft\":\"-1\",\"isBindPhone\":true,\"isbindPhone\":true,\"phone\":\"13800138000\",\"data\":{\"uid\":\"100001\",\"userId\":\"100001\",\"userName\":\"1\",\"username\":\"1\",\"nickname\":\"1\",\"token\":\"mocktoken\",\"userToken\":\"mocktoken\",\"authToken\":\"mocktoken\",\"timeleft\":\"-1\",\"sdkUid\":\"100001\",\"sdkToken\":\"mocktoken\",\"channelId\":\"8888\",\"accountType\":\"8888\",\"isBindPhone\":true,\"isbindPhone\":true,\"phone\":\"13800138000\"}}" dataUsingEncoding:NSUTF8StringEncoding];
             NSHTTPURLResponse *resp = [[NSHTTPURLResponse alloc] initWithURL:[req URL]
                                                                  statusCode:200
                                                                 HTTPVersion:@"HTTP/1.1"
@@ -2910,7 +2910,7 @@ static void OF_StartEarlyDispatch(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v151 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v152 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
