@@ -1967,6 +1967,20 @@ static void OF_SwizzleSession(void) {
             dispatch_async(dispatch_get_main_queue(), ^{ wrapped(data, resp, nil); });
             return task;
         }
+        /* v150: 其它 /v2/ 接口（user/sendCode、auth/bindPhone 等）——原服务器已关，统一回成功 */
+        if ([u containsString:@"/v2/"] &&
+            ([u containsString:@"127.0.0.1:18882"] || [u containsString:@"inutan.com"])) {
+            NSURLSessionDataTask *task = origFn(self_, sel, req, wrapped);
+            objc_setAssociatedObject(task, kOFMockTaskKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            NSData *data = [@"{\"resultCode\":\"0\",\"msg\":\"success\",\"resultMsg\":\"success\",\"resultSeq\":\"1\",\"result\":\"true\",\"data\":{}}" dataUsingEncoding:NSUTF8StringEncoding];
+            NSHTTPURLResponse *resp = [[NSHTTPURLResponse alloc] initWithURL:[req URL]
+                                                                 statusCode:200
+                                                                HTTPVersion:@"HTTP/1.1"
+                                                               headerFields:@{@"Content-Type": @"application/json"}];
+            oflog(@"SESSWZ fake-v2 %@ len=%lu", u, (unsigned long)data.length);
+            dispatch_async(dispatch_get_main_queue(), ^{ wrapped(data, resp, nil); });
+            return task;
+        }
         return origFn(self_, sel, req, wrapped);
     };
     method_setImplementation(m, imp_implementationWithBlock(block));
@@ -2895,7 +2909,7 @@ static void OF_StartEarlyDispatch(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v149 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v150 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
