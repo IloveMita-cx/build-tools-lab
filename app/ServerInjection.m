@@ -2920,6 +2920,75 @@ static void OF_StartEarlyDispatch(void) {
    "QuickSDK_cn_ios onLoginSuccess uid:  username:  token:" 后游戏就循环 LoginSDK）。
    这里直接从 il2cpp 调 QuickSDK_cn_ios.onLoginSuccess，把真值喂给游戏。
    只在参数全是 System.String（3 个字符串 或 1 个 JSON 字符串）时才调用，其余情况只打日志。 */
+typedef void *(*of_inv_fn_t)(void *, void *, void **, void **);
+/* v154: onLoginSuccess 的参数是 quickgame.UserInfo（不是字符串）——用 il2cpp 造一个 UserInfo 对象，
+   把它的字符串字段（uid/username/token...）填上，再调 onLoginSuccess。 */
+static void OF_UserInfoInvoke(void *method) {
+    typedef void *(*of_mp_fn)(void *, uint32_t);
+    typedef void *(*of_cft_fn)(void *);
+    typedef const char *(*of_tn_fn)(void *);
+    typedef void *(*of_cfields_fn)(void *, void **);
+    typedef const char *(*of_fname_fn)(void *);
+    typedef void *(*of_ftype_fn)(void *);
+    typedef void *(*of_obj_new_fn)(void *);
+    typedef void *(*of_snew_fn)(const char *);
+    typedef void (*of_fset_fn)(void *, void *, void *);
+    of_mp_fn mp = dlsym(RTLD_DEFAULT, "il2cpp_method_get_param");
+    of_cft_fn cft = dlsym(RTLD_DEFAULT, "il2cpp_class_from_il2cpp_type");
+    of_tn_fn tn = dlsym(RTLD_DEFAULT, "il2cpp_type_get_name");
+    of_cfields_fn cf = dlsym(RTLD_DEFAULT, "il2cpp_class_get_fields");
+    of_fname_fn fname = dlsym(RTLD_DEFAULT, "il2cpp_field_get_name");
+    of_ftype_fn ftype = dlsym(RTLD_DEFAULT, "il2cpp_field_get_type");
+    of_obj_new_fn objnew = dlsym(RTLD_DEFAULT, "il2cpp_object_new");
+    of_snew_fn snew = dlsym(RTLD_DEFAULT, "il2cpp_string_new");
+    of_fset_fn fset = dlsym(RTLD_DEFAULT, "il2cpp_field_set_value");
+    of_inv_fn_t inv = dlsym(RTLD_DEFAULT, "il2cpp_runtime_invoke");
+    if (!mp || !cft || !tn || !cf || !fname || !ftype || !objnew || !snew || !fset || !inv) {
+        oflog(@"USERINFO missing syms mp=%p cft=%p tn=%p cf=%p objnew=%p snew=%p fset=%p inv=%p", mp, cft, tn, cf, objnew, snew, fset, inv);
+        return;
+    }
+    void *pt = mp(method, 0);
+    void *klass = pt ? cft(pt) : NULL;
+    if (!klass) { oflog(@"USERINFO klass null"); return; }
+    int nf = 0;
+    void *it = NULL, *f;
+    while ((f = cf(klass, &it)) && nf < 40) {
+        const char *fn = fname(f);
+        void *ft = ftype(f);
+        const char *ftn = ft ? tn(ft) : NULL;
+        oflog(@"USERINFO field %s : %s", fn ? fn : "?", ftn ? ftn : "?");
+        nf++;
+    }
+    void *obj = objnew(klass);
+    if (!obj) { oflog(@"USERINFO obj null"); return; }
+    void *it2 = NULL; int setn = 0;
+    while ((f = cf(klass, &it2)) && setn < 40) {
+        const char *fn = fname(f);
+        void *ft = ftype(f);
+        const char *ftn = ft ? tn(ft) : NULL;
+        if (!fn || !ftn || !strstr(ftn, "String")) continue;
+        const char *val = NULL;
+        if (strcmp(fn, "uid") == 0 || strcasecmp(fn, "userid") == 0 || strcasecmp(fn, "user_id") == 0) val = "100001";
+        else if (strcasestr(fn, "token")) val = "mocktoken";
+        else if (strcasestr(fn, "name")) val = "1";
+        else if (strcasestr(fn, "time")) val = "-1";
+        else if (strcasestr(fn, "phone")) val = "13800138000";
+        else if (strcasestr(fn, "channel")) val = "8888";
+        if (val) {
+            void *s = snew(val);
+            fset(f, obj, &s);
+            oflog(@"USERINFO set %s = %s", fn, val);
+            setn++;
+        }
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        void *a[1]; a[0] = obj;
+        void *exc = NULL;
+        inv(method, g_qsdk_inst, a, &exc);
+        oflog(@"USERINFO invoked exc=%p setn=%d", exc, setn);
+    });
+}
+
 static void OF_FindLoginSuccess(void) {
     static int tries = 0;
     static int logged = 0;
@@ -2978,6 +3047,15 @@ static void OF_FindLoginSuccess(void) {
                     }
                 } else isStr = 0;
 
+                if (strcmp(kn, "QuickSDK_cn_ios") == 0 && pc == 1 && !g_login_invoked && g_qsdk_inst) {
+                    const char *t0 = (tn && mp) ? tn(mp(m, 0)) : NULL;
+                    if (t0 && strstr(t0, "UserInfo")) {
+                        g_login_method = m; g_login_pc = 1; g_login_invoked = 1;
+                        oflog(@"USERINFO found method=%p", m);
+                        OF_UserInfoInvoke(m);
+                        return;
+                    }
+                }
                 if (strcmp(kn, "QuickSDK_cn_ios") == 0 && isStr && (pc == 3 || pc == 1) && g_qsdk_inst) {
                     g_login_method = m;
                     g_login_pc = (int)pc;
@@ -3009,7 +3087,7 @@ static void OF_FindLoginSuccess(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v153 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v154 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
