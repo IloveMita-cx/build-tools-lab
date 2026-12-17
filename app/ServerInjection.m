@@ -2966,6 +2966,22 @@ static void OF_UserInfoInvokeMain(void *method) {
         nf++;
     }
     oflog(@"USERINFO step objnew klass=%p", klass);
+    {
+        typedef void *(*of_cm2_fn)(void *, void **);
+        typedef const char *(*of_mn2_fn)(void *);
+        typedef uint32_t (*of_pc2_fn)(void *);
+        of_cm2_fn cm2 = (of_cm2_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_methods");
+        of_mn2_fn mn2 = (of_mn2_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_name");
+        of_pc2_fn pc2 = (of_pc2_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_param_count");
+        if (cm2 && mn2 && pc2) {
+            void *mi = NULL, *mm;
+            int cnt = 0;
+            while ((mm = cm2(klass, &mi)) && cnt < 20) {
+                oflog(@"USERINFO method %s params=%u", mn2(mm) ? mn2(mm) : "?", pc2(mm));
+                cnt++;
+            }
+        }
+    }
     void *obj = objnew(klass);
     oflog(@"USERINFO obj=%p", obj);
     if (!obj) { oflog(@"USERINFO obj null"); return; }
@@ -2983,7 +2999,9 @@ static void OF_UserInfoInvokeMain(void *method) {
         else if (strcasestr(fn, "phone")) val = "13800138000";
         else if (strcasestr(fn, "channel")) val = "8888";
         if (val) {
+            oflog(@"USERINFO set step snew %s", fn);
             void *s = snew(val);
+            oflog(@"USERINFO set step snew ok %p", s);
             fset(f, obj, &s);
             oflog(@"USERINFO set %s = %s", fn, val);
             setn++;
@@ -3100,7 +3118,7 @@ static void OF_FindLoginSuccess(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v156 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v157 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
