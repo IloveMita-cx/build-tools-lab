@@ -381,6 +381,8 @@ static volatile int g_scanlogo_done = 0;
 static void OF_ScanLogoClasses(void);
 static volatile int g_splash_done = 0;
 static void OF_TrySplashOver(void);
+static volatile int g_scene_probe_done;
+static void OF_ProbeScene(void);
 
 static void my_OnDeviceId(void *self, void *arg) {
     if (!g_ql_self) {
@@ -2733,6 +2735,7 @@ static void *MonitorThread(void *arg) {
             if (tick >= 50 && !g_login_invoked) OF_FindLoginSuccess();
             if (tick >= 60 && !g_scanlogo_done) OF_ScanLogoClasses();
             if (tick >= 70 && !g_splash_done) OF_TrySplashOver();
+            if (tick >= 80 && !g_scene_probe_done) OF_ProbeScene();
             if (tick == 14) { pthread_t t; pthread_create(&t, NULL, OF_SelfTestPorts, NULL); pthread_detach(t); }
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
@@ -3257,8 +3260,79 @@ static void OF_TrySplashOver(void) {
     });
 }
 
+/* v162: 用 Resources.FindObjectsOfTypeAll(UnityEngine.Component) 枚举当前所有组件，
+   看当前场景里都有哪些类（找标题/登录场景的控制器，验证上一版 SceneLogoController 不在场景里） */
+static volatile int g_scene_probe_done = 0;
+static void OF_ProbeScene(void) {
+    if (g_scene_probe_done) return;
+    g_scene_probe_done = 1;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        typedef const char *(*of_ns_fn)(void *);
+        typedef void *(*of_cgt_fn)(void *);
+        typedef void *(*of_tgo_fn)(void *);
+        typedef void *(*of_mfn_fn)(void *, const char *, int);
+        typedef void *(*of_cog_fn)(void *);
+        of_domain_asms_fn asms = (of_domain_asms_fn)dlsym(RTLD_DEFAULT, "il2cpp_domain_get_assemblies");
+        of_img_class_count_fn cc = (of_img_class_count_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class_count");
+        of_img_class_fn cg = (of_img_class_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class");
+        of_class_get_name_fn cname = (of_class_get_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_name");
+        of_ns_fn cns = (of_ns_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_namespace");
+        fn_asm_image imgFn = (fn_asm_image)dlsym(RTLD_DEFAULT, "il2cpp_assembly_get_image");
+        of_cgt_fn class_get_type = (of_cgt_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_type");
+        of_tgo_fn type_get_object = (of_tgo_fn)dlsym(RTLD_DEFAULT, "il2cpp_type_get_object");
+        of_mfn_fn method_from_name = (of_mfn_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_method_from_name");
+        of_inv_fn_t inv = dlsym(RTLD_DEFAULT, "il2cpp_runtime_invoke");
+        uint32_t (*arr_len)(void *) = dlsym(RTLD_DEFAULT, "il2cpp_array_length");
+        of_cog_fn obj_get_class = (of_cog_fn)dlsym(RTLD_DEFAULT, "il2cpp_object_get_class");
+        if (!asms || !cc || !cg || !cname || !cns || !imgFn || !class_get_type || !type_get_object ||
+            !method_from_name || !inv || !arr_len || !obj_get_class) return;
+        size_t n = 0;
+        const void **asmv = asms(NULL, &n);
+        if (!asmv) return;
+        void *compCls = NULL, *resCls = NULL;
+        for (size_t i = 0; i < n && (!compCls || !resCls); i++) {
+            void *img = imgFn((void *)asmv[i]);
+            if (!img) continue;
+            size_t cn2 = cc(img);
+            for (size_t j = 0; j < cn2; j++) {
+                void *k = cg(img, j);
+                if (!k) continue;
+                const char *kn = (const char *)cname(k);
+                const char *ns = (const char *)cns(k);
+                if (!kn || !ns || strcmp(ns, "UnityEngine") != 0) continue;
+                if (strcmp(kn, "Component") == 0) compCls = k;
+                if (strcmp(kn, "Resources") == 0) resCls = k;
+            }
+        }
+        oflog(@"SCENEP compCls=%p resCls=%p", compCls, resCls);
+        if (!compCls || !resCls) return;
+        void *tobj = type_get_object(class_get_type(compCls));
+        void *findM = method_from_name(resCls, "FindObjectsOfTypeAll", 1);
+        oflog(@"SCENEP typeObj=%p findM=%p", tobj, findM);
+        if (!tobj || !findM) return;
+        void *args[1]; args[0] = tobj;
+        void *exc = NULL;
+        void *arr = inv(findM, NULL, args, &exc);
+        if (!arr || exc) { oflog(@"SCENEP arr=%p exc=%p", arr, exc); return; }
+        uint32_t alen = arr_len(arr);
+        oflog(@"SCENEP components=%u", alen);
+        int shown = 0;
+        for (uint32_t q = 0; q < alen && q < 20000; q++) {
+            void *elem = *(void **)((char *)arr + 0x20 + (size_t)q * 8);
+            if (!elem) continue;
+            void *kl = obj_get_class(elem);
+            const char *kn = kl ? (const char *)cname(kl) : NULL;
+            if (!kn) continue;
+            if (strstr(kn, "Logo") || strstr(kn, "Scene") || strstr(kn, "Login") || strstr(kn, "Title")) {
+                if (shown < 60) { oflog(@"SCENEP comp %s", kn); shown++; }
+            }
+        }
+        oflog(@"SCENEP done shown=%d", shown);
+    });
+}
+
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v161 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v162 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
