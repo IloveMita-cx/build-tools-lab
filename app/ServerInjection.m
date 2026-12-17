@@ -376,6 +376,10 @@ static void *g_login_method = NULL;
 static int g_login_pc = 0;
 static void OF_FindLoginSuccess(void);
 
+/* v159 forward decls: UI class scanner (find title/logo click handlers to emulate tap) */
+static volatile int g_scanlogo_done = 0;
+static void OF_ScanLogoClasses(void);
+
 static void my_OnDeviceId(void *self, void *arg) {
     if (!g_ql_self) {
         g_ql_self = self;
@@ -2725,6 +2729,7 @@ static void *MonitorThread(void *arg) {
             if (tick >= 12 && (tick % 4 == 0)) OF_TryConcreteInitSuccess();
             if (tick >= 14) OF_FireQuickListener();
             if (tick >= 50 && !g_login_invoked) OF_FindLoginSuccess();
+            if (tick >= 60 && !g_scanlogo_done) OF_ScanLogoClasses();
             if (tick == 14) { pthread_t t; pthread_create(&t, NULL, OF_SelfTestPorts, NULL); pthread_detach(t); }
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
@@ -3125,8 +3130,53 @@ static void OF_FindLoginSuccess(void) {
     }
 }
 
+/* v159: 扫描名字含 Logo/Title 的 C# 类，列出点击/开始相关方法（找标题画面入口，后续直接调用来模拟点击） */
+static void OF_ScanLogoClasses(void) {
+    if (g_scanlogo_done) return;
+    if (!g_login_invoked) return;
+    g_scanlogo_done = 1;
+    of_domain_asms_fn asms = (of_domain_asms_fn)dlsym(RTLD_DEFAULT, "il2cpp_domain_get_assemblies");
+    of_img_class_count_fn cc = (of_img_class_count_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class_count");
+    of_img_class_fn cg = (of_img_class_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class");
+    of_class_methods_fn cm = (of_class_methods_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_methods");
+    of_method_name_fn mname = (of_method_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_name");
+    of_method_paramcount_fn mpc = (of_method_paramcount_fn)dlsym(RTLD_DEFAULT, "il2cpp_method_get_param_count");
+    of_class_get_name_fn cname = (of_class_get_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_name");
+    fn_asm_image imgFn = (fn_asm_image)dlsym(RTLD_DEFAULT, "il2cpp_assembly_get_image");
+    if (!asms || !cc || !cg || !cm || !mname || !mpc || !cname || !imgFn) return;
+    size_t n = 0;
+    const void **asmv = asms(NULL, &n);
+    if (!asmv) return;
+    int lines = 0;
+    for (size_t i = 0; i < n && lines < 300; i++) {
+        void *img = imgFn((void *)asmv[i]);
+        if (!img) continue;
+        size_t cn2 = cc(img);
+        for (size_t j = 0; j < cn2 && lines < 300; j++) {
+            void *k = cg(img, j);
+            if (!k) continue;
+            const char *kn = (const char *)cname(k);
+            if (!kn) continue;
+            if (!strcasestr(kn, "Logo") && !strcasestr(kn, "Title")) continue;
+            oflog(@"UISCAN class %s", kn);
+            lines++;
+            void *it = NULL, *m;
+            while ((m = cm(k, &it)) && lines < 300) {
+                const char *mn = mname(m);
+                if (!mn) continue;
+                if (strcasestr(mn, "Click") || strcasestr(mn, "Start") || strcasestr(mn, "Enter") ||
+                    strcasestr(mn, "Login") || strcasestr(mn, "Touch") || strcasestr(mn, "Begin")) {
+                    oflog(@"UISCAN   %s params=%u", mn, mpc(m));
+                    lines++;
+                }
+            }
+        }
+    }
+    oflog(@"UISCAN done lines=%d", lines);
+}
+
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v158 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v159 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
