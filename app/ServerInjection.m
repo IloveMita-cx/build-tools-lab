@@ -3182,7 +3182,7 @@ static void OF_TrySplashOver(void) {
     g_splash_done = 1;
     dispatch_async(dispatch_get_main_queue(), ^{
         typedef const char *(*of_ns_fn)(void *);
-        typedef void *(*of_cgt_fn)(void);
+        typedef void *(*of_cgt_fn)(void *);
         typedef void *(*of_tgo_fn)(void *);
         typedef void *(*of_mfn_fn)(void *, const char *, int);
         of_domain_asms_fn asms = (of_domain_asms_fn)dlsym(RTLD_DEFAULT, "il2cpp_domain_get_assemblies");
