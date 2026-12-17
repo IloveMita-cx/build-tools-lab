@@ -370,6 +370,12 @@ static volatile void *g_qsdk_inst = NULL;
 static void *g_qsdk_conc_method = NULL;      /* concrete onInitSuccess(params=0) MethodInfo* */
 static void (*g_qsdk_orig_ctor)(void *) = NULL;
 
+/* v153 forward decls: direct onLoginSuccess invocation */
+static volatile int g_login_invoked = 0;
+static void *g_login_method = NULL;
+static int g_login_pc = 0;
+static void OF_FindLoginSuccess(void);
+
 static void my_OnDeviceId(void *self, void *arg) {
     if (!g_ql_self) {
         g_ql_self = self;
@@ -2914,9 +2920,6 @@ static void OF_StartEarlyDispatch(void) {
    "QuickSDK_cn_ios onLoginSuccess uid:  username:  token:" 后游戏就循环 LoginSDK）。
    这里直接从 il2cpp 调 QuickSDK_cn_ios.onLoginSuccess，把真值喂给游戏。
    只在参数全是 System.String（3 个字符串 或 1 个 JSON 字符串）时才调用，其余情况只打日志。 */
-static volatile int g_login_invoked = 0;
-static void *g_login_method = NULL;
-static int g_login_pc = 0;
 static void OF_FindLoginSuccess(void) {
     static int tries = 0;
     static int logged = 0;
