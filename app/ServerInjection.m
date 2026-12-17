@@ -1948,6 +1948,23 @@ static void OF_SwizzleSession(void) {
             dispatch_async(dispatch_get_main_queue(), ^{ wrapped(data, resp, nil); });
             return task;
         }
+        /* v148: Nekotan 账号登录请求（/v2/user/loginByName）——原服务器已关，直接给一个成功响应 */
+        if ([u containsString:@"/v2/user/loginByName"] &&
+            ([u containsString:@"127.0.0.1:18882"] || [u containsString:@"inutan.com"])) {
+            NSURLSessionDataTask *task = origFn(self_, sel, req, wrapped);
+            objc_setAssociatedObject(task, kOFMockTaskKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            NSString *body = @"{\"resultCode\":\"0\",\"msg\":\"success\",\"resultMsg\":\"success\",\"resultSeq\":\"1\",\"result\":\"true\","
+                             @"\"data\":{\"uid\":\"100001\",\"userId\":\"100001\",\"userName\":\"1\",\"nickname\":\"1\",\"token\":\"mocktoken\","
+                             @"\"sdkUid\":\"100001\",\"sdkToken\":\"mocktoken\",\"channelId\":\"8888\",\"accountType\":\"8888\"}}";
+            NSData *data = [body dataUsingEncoding:NSUTF8StringEncoding];
+            NSHTTPURLResponse *resp = [[NSHTTPURLResponse alloc] initWithURL:[req URL]
+                                                                 statusCode:200
+                                                                HTTPVersion:@"HTTP/1.1"
+                                                               headerFields:@{@"Content-Type": @"application/json"}];
+            oflog(@"SESSWZ fake-login %@ len=%lu", u, (unsigned long)data.length);
+            dispatch_async(dispatch_get_main_queue(), ^{ wrapped(data, resp, nil); });
+            return task;
+        }
         return origFn(self_, sel, req, wrapped);
     };
     method_setImplementation(m, imp_implementationWithBlock(block));
@@ -2876,7 +2893,7 @@ static void OF_StartEarlyDispatch(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v147 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v148 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
