@@ -1954,8 +1954,10 @@ static void OF_SwizzleSession(void) {
             NSURLSessionDataTask *task = origFn(self_, sel, req, wrapped);
             objc_setAssociatedObject(task, kOFMockTaskKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             NSString *body = @"{\"resultCode\":\"0\",\"msg\":\"success\",\"resultMsg\":\"success\",\"resultSeq\":\"1\",\"result\":\"true\","
+                             @"\"isBindPhone\":true,\"isbindPhone\":true,\"phone\":\"13800138000\","
                              @"\"data\":{\"uid\":\"100001\",\"userId\":\"100001\",\"userName\":\"1\",\"nickname\":\"1\",\"token\":\"mocktoken\","
-                             @"\"sdkUid\":\"100001\",\"sdkToken\":\"mocktoken\",\"channelId\":\"8888\",\"accountType\":\"8888\"}}";
+                             @"\"sdkUid\":\"100001\",\"sdkToken\":\"mocktoken\",\"channelId\":\"8888\",\"accountType\":\"8888\","
+                             @"\"isBindPhone\":true,\"isbindPhone\":true,\"phone\":\"13800138000\"}}";
             NSData *data = [body dataUsingEncoding:NSUTF8StringEncoding];
             NSHTTPURLResponse *resp = [[NSHTTPURLResponse alloc] initWithURL:[req URL]
                                                                  statusCode:200
@@ -2893,7 +2895,7 @@ static void OF_StartEarlyDispatch(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v148 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v149 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
