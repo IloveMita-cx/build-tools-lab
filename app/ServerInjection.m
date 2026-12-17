@@ -3157,18 +3157,15 @@ static void OF_ScanLogoClasses(void) {
             if (!k) continue;
             const char *kn = (const char *)cname(k);
             if (!kn) continue;
-            if (!strcasestr(kn, "Logo") && !strcasestr(kn, "Title")) continue;
+            if (!strcasestr(kn, "Logo")) continue;
             oflog(@"UISCAN class %s", kn);
             lines++;
             void *it = NULL, *m;
-            while ((m = cm(k, &it)) && lines < 300) {
+            while ((m = cm(k, &it)) && lines < 600) {
                 const char *mn = mname(m);
                 if (!mn) continue;
-                if (strcasestr(mn, "Click") || strcasestr(mn, "Start") || strcasestr(mn, "Enter") ||
-                    strcasestr(mn, "Login") || strcasestr(mn, "Touch") || strcasestr(mn, "Begin")) {
-                    oflog(@"UISCAN   %s params=%u", mn, mpc(m));
-                    lines++;
-                }
+                oflog(@"UISCAN   %s params=%u", mn, mpc(m));
+                lines++;
             }
         }
     }
@@ -3176,7 +3173,7 @@ static void OF_ScanLogoClasses(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v159 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v160 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
