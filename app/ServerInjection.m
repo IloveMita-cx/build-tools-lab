@@ -2923,7 +2923,7 @@ static void OF_StartEarlyDispatch(void) {
 typedef void *(*of_inv_fn_t)(void *, void *, void **, void **);
 /* v154: onLoginSuccess 的参数是 quickgame.UserInfo（不是字符串）——用 il2cpp 造一个 UserInfo 对象，
    把它的字符串字段（uid/username/token...）填上，再调 onLoginSuccess。 */
-static void OF_UserInfoInvoke(void *method) {
+static void OF_UserInfoInvokeMain(void *method) {
     typedef void *(*of_mp_fn)(void *, uint32_t);
     typedef void *(*of_cft_fn)(void *);
     typedef const char *(*of_tn_fn)(void *);
@@ -2981,12 +2981,16 @@ static void OF_UserInfoInvoke(void *method) {
             setn++;
         }
     }
-    dispatch_async(dispatch_get_main_queue(), ^{
-        void *a[1]; a[0] = obj;
-        void *exc = NULL;
-        inv(method, g_qsdk_inst, a, &exc);
-        oflog(@"USERINFO invoked exc=%p setn=%d", exc, setn);
-    });
+    void *a[1]; a[0] = obj;
+    void *exc = NULL;
+    inv(method, g_qsdk_inst, a, &exc);
+    oflog(@"USERINFO invoked exc=%p setn=%d", exc, setn);
+}
+
+/* v155: il2cpp API（object_new / field_set / invoke）必须在 Unity 主线程上调用；
+   v154 在后台线程造对象直接把 App 干崩了（ClientLog 停在 onLoginSuccess 空值，客户端退出） */
+static void OF_UserInfoInvoke(void *method) {
+    dispatch_async(dispatch_get_main_queue(), ^{ OF_UserInfoInvokeMain(method); });
 }
 
 static void OF_FindLoginSuccess(void) {
@@ -3087,7 +3091,7 @@ static void OF_FindLoginSuccess(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v154 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v155 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
