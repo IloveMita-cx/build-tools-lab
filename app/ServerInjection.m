@@ -2950,6 +2950,12 @@ static void OF_UserInfoInvokeMain(void *method) {
     void *pt = mp(method, 0);
     void *klass = pt ? cft(pt) : NULL;
     if (!klass) { oflog(@"USERINFO klass null"); return; }
+    {
+        typedef void *(*of_cinit_fn)(void *);
+        of_cinit_fn cinit = (of_cinit_fn)dlsym(RTLD_DEFAULT, "il2cpp_runtime_class_init");
+        if (cinit) cinit(klass);
+        oflog(@"USERINFO step class_init done klass=%p", klass);
+    }
     int nf = 0;
     void *it = NULL, *f;
     while ((f = cf(klass, &it)) && nf < 40) {
@@ -2959,7 +2965,9 @@ static void OF_UserInfoInvokeMain(void *method) {
         oflog(@"USERINFO field %s : %s", fn ? fn : "?", ftn ? ftn : "?");
         nf++;
     }
+    oflog(@"USERINFO step objnew klass=%p", klass);
     void *obj = objnew(klass);
+    oflog(@"USERINFO obj=%p", obj);
     if (!obj) { oflog(@"USERINFO obj null"); return; }
     void *it2 = NULL; int setn = 0;
     while ((f = cf(klass, &it2)) && setn < 40) {
@@ -2981,6 +2989,7 @@ static void OF_UserInfoInvokeMain(void *method) {
             setn++;
         }
     }
+    oflog(@"USERINFO step invoke setn=%d obj=%p inst=%p", setn, obj, (void *)g_qsdk_inst);
     void *a[1]; a[0] = obj;
     void *exc = NULL;
     inv(method, g_qsdk_inst, a, &exc);
@@ -3091,7 +3100,7 @@ static void OF_FindLoginSuccess(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v155 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v156 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
