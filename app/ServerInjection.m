@@ -375,6 +375,8 @@ static volatile int g_login_invoked = 0;
 static void *g_login_method = NULL;
 static int g_login_pc = 0;
 static void OF_FindLoginSuccess(void);
+static void OF_UserInfoInvoke(void *method);
+static void OF_UserInfoInvokeMain(void *method);
 
 /* v159 forward decls: UI class scanner (find title/logo click handlers to emulate tap) */
 static volatile int g_scanlogo_done = 0;
