@@ -2739,8 +2739,8 @@ static void *MonitorThread(void *arg) {
             if (tick >= 70 && !g_splash_done) OF_TrySplashOver();
             /* v163: SCENEP 探针把 App 搞崩（v162：onLoginSuccess 后 proc 0）——关掉；SplashOver 探针（v161）没崩过保留 */
             if (0 && tick >= 80 && !g_scene_probe_done) OF_ProbeScene();
-            /* v163: 点标题会再次走 LoginSDK → 原生回「已有用户登录」→ 游戏循环；每隔 20 秒补一次 onLoginSuccess（gate 未连上之前） */
-            if (tick >= 50 && g_login_invoked && g_login_method && g_gate_redir == 0 && (tick % 10 == 0)) {
+            /* v163: 点标题会再次走 LoginSDK → 原生回「已有用户登录」→ 游戏循环；v164 先关掉 20 秒一次的补注入（它让公告/登录界面反复重置） */
+            if (0 && tick >= 50 && g_login_invoked && g_login_method && g_gate_redir == 0 && (tick % 10 == 0)) {
                 oflog(@"LOGINCB re-inject tick=%d", tick);
                 OF_UserInfoInvoke(g_login_method);
             }
@@ -3171,7 +3171,7 @@ static void OF_ScanLogoClasses(void) {
             if (!k) continue;
             const char *kn = (const char *)cname(k);
             if (!kn) continue;
-            if (!strcasestr(kn, "Logo")) continue;
+            if (!strcasestr(kn, "Logo") && !strcasestr(kn, "Login")) continue;
             oflog(@"UISCAN class %s", kn);
             lines++;
             void *it = NULL, *m;
@@ -3340,7 +3340,7 @@ static void OF_ProbeScene(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v163 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v164 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
