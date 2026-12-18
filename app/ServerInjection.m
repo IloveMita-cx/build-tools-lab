@@ -2493,7 +2493,18 @@ static void StartServer(void) {
             "    try:\n"
             "        import socket as _sk2\n"
             "        _sk2.gethostname=lambda: '127.0.0.1'\n"
-            "        print('GATEPROBE patched gethostname -> 127.0.0.1', flush=True)\n"
+            "        _orig_gai=_sk2.getaddrinfo\n"
+            "        def _of_gai(host, port, family=0, type=0, proto=0, flags=0):\n"
+            "            try:\n"
+            "                _h='127.0.0.1' if host in (None,'','127.0.0.1','localhost','::1','0.0.0.0') else host\n"
+            "                _p=int(port) if port not in (None,'') else 0\n"
+            "                if _h=='127.0.0.1':\n"
+            "                    return [(2,1,6,'',('127.0.0.1',_p))]\n"
+            "            except Exception:\n"
+            "                pass\n"
+            "            return _orig_gai(host, port, family, type, proto, flags)\n"
+            "        _sk2.getaddrinfo=_of_gai\n"
+            "        print('GATEPROBE patched gethostname/getaddrinfo -> 127.0.0.1', flush=True)\n"
             "    except Exception as _e4:\n"
             "        print('GATEPROBE patch fail', repr(_e4), flush=True)\n"
             "    print('GATEPROBE starting server.py now', flush=True)\n"
@@ -3487,7 +3498,7 @@ static void OF_ProbeGatePort(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v170 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v171 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
