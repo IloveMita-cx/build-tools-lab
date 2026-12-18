@@ -2940,6 +2940,50 @@ static void *OF_EarlyDispatchWorker(void *arg) {
         char *p = sp1 + 1;
         char *sp2 = strchr(p, ' ');
         if (sp2) *sp2 = 0;
+        if (strncmp(p, "/Resources/", 11) == 0) {
+            const char *nm = strrchr(p, '/');
+            nm = nm ? nm + 1 : p;
+            NSString *fp = [NSString stringWithFormat:@"%@/Data/Raw/yoo/DefaultPackage/%s", gBase, nm];
+            NSFileManager *fm = [NSFileManager defaultManager];
+            if ([fm fileExistsAtPath:fp]) {
+                unsigned long long fsz = [[fm attributesOfItemAtPath:fp error:nil] fileSize];
+                unsigned long long start = 0;
+                int partial = 0;
+                char *rg = strstr(buf, "Range: bytes=");
+                if (rg) {
+                    start = strtoull(rg + 13, NULL, 10);
+                    if (start < fsz) partial = 1; else start = 0;
+                }
+                oflog(@"RESDL serve %s size=%llu start=%llu", nm, fsz, start);
+                char head[320];
+                if (partial) {
+                    snprintf(head, sizeof(head), "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nContent-Length: %llu\r\nContent-Range: bytes %llu-%llu/%llu\r\nConnection: close\r\n\r\n", fsz - start, start, fsz - 1, fsz);
+                } else {
+                    snprintf(head, sizeof(head), "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %llu\r\nConnection: close\r\n\r\n", fsz);
+                }
+                write(fd, head, strlen(head));
+                int f = open([fp UTF8String], O_RDONLY);
+                if (f >= 0) {
+                    if (start > 0) lseek(f, (off_t)start, SEEK_SET);
+                    char cbuf[65536];
+                    ssize_t r;
+                    while ((r = read(f, cbuf, sizeof(cbuf))) > 0) {
+                        ssize_t off = 0;
+                        while (off < r) { ssize_t w = write(fd, cbuf + off, (size_t)(r - off)); if (w <= 0) break; off += w; }
+                    }
+                    close(f);
+                }
+            } else {
+                oflog(@"RESDL miss %s", p);
+                const char *nf = "not found";
+                char head[200];
+                snprintf(head, sizeof(head), "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n", strlen(nf));
+                write(fd, head, strlen(head));
+                write(fd, nf, strlen(nf));
+            }
+            close(fd);
+            return NULL;
+        }
         body = OF_EarlyDispatchBody(p);
         oflog(@"EARLYDISP %s %s", p, body[0] ? "json" : "empty");
     }
@@ -3498,7 +3542,7 @@ static void OF_ProbeGatePort(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v171 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v172 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
