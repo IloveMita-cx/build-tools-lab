@@ -379,6 +379,8 @@ static void OF_UserInfoInvoke(void *method);
 static void OF_UserInfoInvokeMain(void *method);
 static void OF_ProbeSDKState(void);
 static void OF_ProbeGatePort(void);
+static void OF_ProbeDownloaderState(void);
+static void *OF_ClassByName(const char *want);
 
 /* v159 forward decls: UI class scanner (find title/logo click handlers to emulate tap) */
 static volatile int g_scanlogo_done = 0;
@@ -2798,6 +2800,7 @@ static void *MonitorThread(void *arg) {
             }
             if (tick >= 56) OF_ProbeSDKState();
             if (tick >= 70) OF_ProbeGatePort();
+            if (tick >= 70 && tick <= 110 && (tick % 10 == 0)) OF_ProbeDownloaderState();
             if (tick == 14) { pthread_t t; pthread_create(&t, NULL, OF_SelfTestPorts, NULL); pthread_detach(t); }
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
@@ -3523,6 +3526,67 @@ static void OF_ProbeSDKState(void) {
     });
 }
 
+/* v173: 读 BackGroundDownloadSystem 的下载器状态（YooAsset） */
+static void *OF_ClassByName(const char *want) {
+    of_domain_asms_fn asms = (of_domain_asms_fn)dlsym(RTLD_DEFAULT, "il2cpp_domain_get_assemblies");
+    of_img_class_count_fn cc = (of_img_class_count_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class_count");
+    of_img_class_fn cg = (of_img_class_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class");
+    of_class_get_name_fn cname = (of_class_get_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_name");
+    fn_asm_image imgFn = (fn_asm_image)dlsym(RTLD_DEFAULT, "il2cpp_assembly_get_image");
+    if (!asms || !cc || !cg || !cname || !imgFn) return NULL;
+    size_t n = 0;
+    const void **asmv = asms(NULL, &n);
+    for (size_t i = 0; i < n; i++) {
+        void *img = imgFn((void *)asmv[i]);
+        if (!img) continue;
+        size_t cn = cc(img);
+        for (size_t j = 0; j < cn; j++) {
+            void *k = cg(img, j);
+            if (!k) continue;
+            const char *kn = (const char *)cname(k);
+            if (kn && strcmp(kn, want) == 0) return k;
+        }
+    }
+    return NULL;
+}
+
+static void OF_ProbeDownloaderState(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        void *cls = OF_ClassByName("BackGroundDownloadSystem");
+        typedef void *(*mfn_t)(void *, const char *, int);
+        mfn_t mfn = (mfn_t)dlsym(RTLD_DEFAULT, "il2cpp_class_get_method_from_name");
+        of_inv_fn_t inv = (of_inv_fn_t)dlsym(RTLD_DEFAULT, "il2cpp_runtime_invoke");
+        void *(*getParent)(void *) = (void *(*)(void *))dlsym(RTLD_DEFAULT, "il2cpp_class_get_parent");
+        if (!cls || !mfn || !inv) { oflog(@"DLPROBE class=%p syms=%p/%p", cls, (void *)mfn, (void *)inv); return; }
+        void *inst = NULL;
+        void *c = cls;
+        for (int up = 0; c && up < 4 && !inst; up++) {
+            void *mi = mfn(c, "get_Instance", 0);
+            if (mi) { void *e = NULL; inst = inv(mi, NULL, NULL, &e); }
+            c = getParent ? getParent(c) : NULL;
+        }
+        oflog(@"DLPROBE class=%p inst=%p", cls, inst);
+        if (!inst) return;
+        void *mdl = mfn(cls, "get_CurrentDownloader", 0);
+        if (!mdl) { oflog(@"DLPROBE no get_CurrentDownloader"); return; }
+        void *e = NULL;
+        void *dl = inv(mdl, inst, NULL, &e);
+        oflog(@"DLPROBE downloader=%p exc=%p", dl, e);
+        if (!dl) return;
+        int status = *(int *)((char *)dl + 0x2c);
+        int steps = *(int *)((char *)dl + 0xac);
+        int totalCount = *(int *)((char *)dl + 0xb0);
+        long long totalBytes = *(long long *)((char *)dl + 0xb8);
+        int cachedCount = *(int *)((char *)dl + 0xa8);
+        long long cachedBytes = *(long long *)((char *)dl + 0xa0);
+        int lastCount = *(int *)((char *)dl + 0x98);
+        long long lastBytes = *(long long *)((char *)dl + 0x90);
+        int paused = *(unsigned char *)((char *)dl + 0x88);
+        oflog(@"DLPROBE status=%d steps=%d totalCount=%d totalBytes=%lld cachedCount=%d cachedBytes=%lld lastCount=%d lastBytes=%lld paused=%d",
+              status, steps, totalCount, totalBytes, cachedCount, cachedBytes, lastCount, lastBytes, paused);
+    });
+}
+
 /* v168: 从进程内直接 connect 127.0.0.1:11001，看网关端口在不在听 */
 static void OF_ProbeGatePort(void) {
     static int done = 0;
@@ -3542,7 +3606,7 @@ static void OF_ProbeGatePort(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v172 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v173 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
