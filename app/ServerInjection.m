@@ -3384,16 +3384,21 @@ static void OF_ProbeSDKState(void) {
         int switched = 0;
         {
             void *(*cgfn)(void *, const char *) = (void *(*)(void *, const char *))dlsym(RTLD_DEFAULT, "il2cpp_class_get_field_from_name");
-            void (*fget)(void *, void *, void *) = (void (*)(void *, void *, void *))dlsym(RTLD_DEFAULT, "il2cpp_field_get_value");
-            void *mainSDK = NULL;
-            if (cgfn && fget) {
-                void *fld = cgfn(sdkCls, "_mainSDK");
-                if (fld) fget(fld, inst, &mainSDK);
-                oflog(@"SDKSTATE _mainSDK=%p g_qsdk_inst=%p same=%d", mainSDK, (void *)g_qsdk_inst, mainSDK == (void *)g_qsdk_inst);
-                if (mainSDK && (void *)g_qsdk_inst != mainSDK) {
-                    g_qsdk_inst = mainSDK;
-                    switched = 1;
-                    oflog(@"SDKSTATE switch g_qsdk_inst -> _mainSDK %p (re-invoking onLoginSuccess)", mainSDK);
+            size_t (*foff)(void *) = (size_t (*)(void *))dlsym(RTLD_DEFAULT, "il2cpp_field_get_offset");
+            oflog(@"SDKSTATE step field-lookup syms cgfn=%p foff=%p", cgfn, foff);
+            void *fld = (cgfn && foff) ? cgfn(sdkCls, "_mainSDK") : NULL;
+            oflog(@"SDKSTATE step _mainSDK field=%p", fld);
+            if (fld && foff) {
+                size_t off = foff(fld);
+                oflog(@"SDKSTATE step _mainSDK offset=%zu", off);
+                if (off >= 16 && off < 4096) {
+                    void *mainSDK = *(void **)((char *)inst + off);
+                    oflog(@"SDKSTATE _mainSDK=%p g_qsdk_inst=%p same=%d", mainSDK, (void *)g_qsdk_inst, mainSDK == (void *)g_qsdk_inst);
+                    if (mainSDK && (void *)g_qsdk_inst != mainSDK) {
+                        g_qsdk_inst = mainSDK;
+                        switched = 1;
+                        oflog(@"SDKSTATE switch g_qsdk_inst -> _mainSDK %p (re-invoking onLoginSuccess)", mainSDK);
+                    }
                 }
             }
         }
@@ -3423,7 +3428,7 @@ static void OF_ProbeSDKState(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v166 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v167 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
