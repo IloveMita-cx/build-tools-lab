@@ -2474,6 +2474,19 @@ static void StartServer(void) {
             "            except Exception as _e:\n"
             "                print('GATEPROBE exc', repr(_e), flush=True)\n"
             "        _th.Thread(target=_gp, daemon=True).start()\n"
+            "        def _gd():\n"
+            "            import time as _tm2, sys as _sy, traceback as _tb\n"
+            "            for _wait in (12, 35):\n"
+            "                _tm2.sleep(_wait)\n"
+            "                try:\n"
+            "                    _fr=_sy._current_frames()\n"
+            "                    print('GATEDUMP frames=%d'%len(_fr), flush=True)\n"
+            "                    for _tid,_f in _fr.items():\n"
+            "                        print('GATEDUMP thread %s'%_tid, flush=True)\n"
+            "                        _tb.print_stack(_f)\n"
+            "                except Exception as _ee:\n"
+            "                    print('GATEDUMP exc', repr(_ee), flush=True)\n"
+            "        _th.Thread(target=_gd, daemon=True).start()\n"
             "        print('GATEPROBE thread started', flush=True)\n"
             "    except Exception as _e2:\n"
             "        print('GATEPROBE setup fail', repr(_e2), flush=True)\n"
@@ -3468,7 +3481,7 @@ static void OF_ProbeGatePort(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v168 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v169 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
