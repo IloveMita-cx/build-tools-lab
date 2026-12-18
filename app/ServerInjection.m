@@ -3381,11 +3381,28 @@ static void OF_ProbeSDKState(void) {
             oflog(@"SDKSTATE inst=%p exc=%p", inst, e);
         }
         if (!inst) return;
+        int switched = 0;
+        {
+            void *(*cgfn)(void *, const char *) = (void *(*)(void *, const char *))dlsym(RTLD_DEFAULT, "il2cpp_class_get_field_from_name");
+            void (*fget)(void *, void *, void *) = (void (*)(void *, void *, void *))dlsym(RTLD_DEFAULT, "il2cpp_field_get_value");
+            void *mainSDK = NULL;
+            if (cgfn && fget) {
+                void *fld = cgfn(sdkCls, "_mainSDK");
+                if (fld) fget(fld, inst, &mainSDK);
+                oflog(@"SDKSTATE _mainSDK=%p g_qsdk_inst=%p same=%d", mainSDK, (void *)g_qsdk_inst, mainSDK == (void *)g_qsdk_inst);
+                if (mainSDK && (void *)g_qsdk_inst != mainSDK) {
+                    g_qsdk_inst = mainSDK;
+                    switched = 1;
+                    oflog(@"SDKSTATE switch g_qsdk_inst -> _mainSDK %p (re-invoking onLoginSuccess)", mainSDK);
+                }
+            }
+        }
+        if (switched && g_login_method) OF_UserInfoInvoke(g_login_method);
         void *mHas = mfn(sdkCls, "get_IsSDKHasLogin", 0);
         if (mHas) {
             void *e = NULL;
             void *r = inv(mHas, inst, NULL, &e);
-            oflog(@"SDKSTATE IsSDKHasLogin raw=%p exc=%p deref=%d", r, e, r ? *(int *)r : -1);
+            oflog(@"SDKSTATE IsSDKHasLogin raw=%p exc=%p byte=%d", r, e, r ? (int)(*(unsigned char *)r) : -1);
         }
         uint32_t (*slen)(void *) = (uint32_t (*)(void *))dlsym(RTLD_DEFAULT, "il2cpp_string_length");
         const uint16_t *(*schars)(void *) = (const uint16_t *(*)(void *))dlsym(RTLD_DEFAULT, "il2cpp_string_chars");
@@ -3406,7 +3423,7 @@ static void OF_ProbeSDKState(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v165 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v166 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
