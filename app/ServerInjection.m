@@ -378,6 +378,7 @@ static void OF_FindLoginSuccess(void);
 static void OF_UserInfoInvoke(void *method);
 static void OF_UserInfoInvokeMain(void *method);
 static void OF_ProbeSDKState(void);
+static void OF_ProbeGatePort(void);
 
 /* v159 forward decls: UI class scanner (find title/logo click handlers to emulate tap) */
 static volatile int g_scanlogo_done = 0;
@@ -2463,10 +2464,30 @@ static void StartServer(void) {
             "        print('dispatch mock on 18881',flush=True)\n"
             "    except BaseException:\n"
             "        print('dispatch mock failed:',flush=True); traceback.print_exc()\n"
+            "    try:\n"
+            "        import socket as _so, threading as _th\n"
+            "        def _gp():\n"
+            "            import time as _tm\n"
+            "            _tm.sleep(15)\n"
+            "            try:\n"
+            "                _s=_so.socket(); _s.settimeout(3); _r=_s.connect_ex(('127.0.0.1',11001)); print('GATEPROBE 11001 rc=%d'%_r, flush=True); _s.close()\n"
+            "            except Exception as _e:\n"
+            "                print('GATEPROBE exc', repr(_e), flush=True)\n"
+            "        _th.Thread(target=_gp, daemon=True).start()\n"
+            "        print('GATEPROBE thread started', flush=True)\n"
+            "    except Exception as _e2:\n"
+            "        print('GATEPROBE setup fail', repr(_e2), flush=True)\n"
+            "    print('GATEPROBE starting server.py now', flush=True)\n"
             "    os.chdir(os.path.join(work,'out','game_server'))\n"
             "    sys.argv=['server.py']\n"
             "    import runpy\n"
-            "    runpy.run_path('server.py',run_name='__main__')\n"
+            "    try:\n"
+            "        runpy.run_path('server.py',run_name='__main__')\n"
+            "        print('GATEPROBE server.py returned', flush=True)\n"
+            "    except SystemExit as _e3:\n"
+            "        print('GATEPROBE server.py SystemExit', repr(_e3), flush=True)\n"
+            "    except BaseException:\n"
+            "        print('GATEPROBE server.py exception:', flush=True); traceback.print_exc()\n"
             "try:\n"
             "    _main()\n"
             "except SystemExit as e:\n"
@@ -2746,6 +2767,7 @@ static void *MonitorThread(void *arg) {
                 OF_UserInfoInvoke(g_login_method);
             }
             if (tick >= 56) OF_ProbeSDKState();
+            if (tick >= 70) OF_ProbeGatePort();
             if (tick == 14) { pthread_t t; pthread_create(&t, NULL, OF_SelfTestPorts, NULL); pthread_detach(t); }
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
@@ -3427,8 +3449,26 @@ static void OF_ProbeSDKState(void) {
     });
 }
 
+/* v168: 从进程内直接 connect 127.0.0.1:11001，看网关端口在不在听 */
+static void OF_ProbeGatePort(void) {
+    static int done = 0;
+    if (done) return;
+    done = 1;
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s < 0) { oflog(@"GATEPROBE socket fail errno=%d", errno); return; }
+    struct sockaddr_in a;
+    memset(&a, 0, sizeof(a));
+    a.sin_len = sizeof(a);
+    a.sin_family = AF_INET;
+    a.sin_port = htons(11001);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int rc = connect(s, (struct sockaddr *)&a, sizeof(a));
+    oflog(@"GATEPROBE connect rc=%d errno=%d", rc, rc ? errno : 0);
+    close(s);
+}
+
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v167 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v168 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
