@@ -2490,6 +2490,12 @@ static void StartServer(void) {
             "        print('GATEPROBE thread started', flush=True)\n"
             "    except Exception as _e2:\n"
             "        print('GATEPROBE setup fail', repr(_e2), flush=True)\n"
+            "    try:\n"
+            "        import socket as _sk2\n"
+            "        _sk2.gethostname=lambda: '127.0.0.1'\n"
+            "        print('GATEPROBE patched gethostname -> 127.0.0.1', flush=True)\n"
+            "    except Exception as _e4:\n"
+            "        print('GATEPROBE patch fail', repr(_e4), flush=True)\n"
             "    print('GATEPROBE starting server.py now', flush=True)\n"
             "    os.chdir(os.path.join(work,'out','game_server'))\n"
             "    sys.argv=['server.py']\n"
@@ -3481,7 +3487,7 @@ static void OF_ProbeGatePort(void) {
 }
 
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v169 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v170 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
