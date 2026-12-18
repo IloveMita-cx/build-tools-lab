@@ -2744,6 +2744,7 @@ static void *MonitorThread(void *arg) {
                 oflog(@"LOGINCB re-inject tick=%d", tick);
                 OF_UserInfoInvoke(g_login_method);
             }
+            if (tick >= 56) OF_ProbeSDKState();
             if (tick == 14) { pthread_t t; pthread_create(&t, NULL, OF_SelfTestPorts, NULL); pthread_detach(t); }
                             if (tick == 3 || tick == 10 || tick == 30) {
                 uint32_t n = _dyld_image_count();
@@ -3339,8 +3340,72 @@ static void OF_ProbeScene(void) {
     });
 }
 
+/* v165: 注入 onLoginSuccess 之后读 SDKHandler 的登录状态（IsSDKHasLogin / SDKUid / SDKToken / 渠道 / 账号类型），
+   判断游戏 C# 侧到底有没有认这个登录 */
+static void OF_ProbeSDKState(void) {
+    static int done = 0;
+    if (done || !g_login_invoked) return;
+    done = 1;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        of_domain_asms_fn asms = (of_domain_asms_fn)dlsym(RTLD_DEFAULT, "il2cpp_domain_get_assemblies");
+        of_img_class_count_fn cc = (of_img_class_count_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class_count");
+        of_img_class_fn cg = (of_img_class_fn)dlsym(RTLD_DEFAULT, "il2cpp_image_get_class");
+        of_class_get_name_fn cname = (of_class_get_name_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_name");
+        fn_asm_image imgFn = (fn_asm_image)dlsym(RTLD_DEFAULT, "il2cpp_assembly_get_image");
+        typedef void *(*of_mfn_fn)(void *, const char *, int);
+        of_mfn_fn mfn = (of_mfn_fn)dlsym(RTLD_DEFAULT, "il2cpp_class_get_method_from_name");
+        of_inv_fn_t inv = (of_inv_fn_t)dlsym(RTLD_DEFAULT, "il2cpp_runtime_invoke");
+        if (!asms || !cc || !cg || !cname || !imgFn || !mfn || !inv) { oflog(@"SDKSTATE missing syms"); return; }
+        void *sdkCls = NULL;
+        size_t n = 0;
+        const void **asmv = asms(NULL, &n);
+        for (size_t i = 0; i < n && !sdkCls; i++) {
+            void *img = imgFn((void *)asmv[i]);
+            if (!img) continue;
+            size_t cn2 = cc(img);
+            for (size_t j = 0; j < cn2; j++) {
+                void *k = cg(img, j);
+                if (!k) continue;
+                const char *kn = (const char *)cname(k);
+                if (kn && strcmp(kn, "SDKHandler") == 0) { sdkCls = k; break; }
+            }
+        }
+        oflog(@"SDKSTATE class=%p", sdkCls);
+        if (!sdkCls) return;
+        void *inst = NULL;
+        void *mGetInst = mfn(sdkCls, "get_Instance", 0);
+        if (mGetInst) {
+            void *e = NULL;
+            inst = inv(mGetInst, NULL, NULL, &e);
+            oflog(@"SDKSTATE inst=%p exc=%p", inst, e);
+        }
+        if (!inst) return;
+        void *mHas = mfn(sdkCls, "get_IsSDKHasLogin", 0);
+        if (mHas) {
+            void *e = NULL;
+            void *r = inv(mHas, inst, NULL, &e);
+            oflog(@"SDKSTATE IsSDKHasLogin raw=%p exc=%p deref=%d", r, e, r ? *(int *)r : -1);
+        }
+        uint32_t (*slen)(void *) = (uint32_t (*)(void *))dlsym(RTLD_DEFAULT, "il2cpp_string_length");
+        const uint16_t *(*schars)(void *) = (const uint16_t *(*)(void *))dlsym(RTLD_DEFAULT, "il2cpp_string_chars");
+        const char *names[] = { "get_SDKUid", "get_SDKToken", "get_SDKChannelId", "get_SDKAccountType", "get_ShareSDKUid", "get_ShareSDKToken", "get_LastLoginSDKUID" };
+        for (int q = 0; q < 7; q++) {
+            void *mm = mfn(sdkCls, names[q], 0);
+            if (!mm) continue;
+            void *e = NULL;
+            void *r = inv(mm, inst, NULL, &e);
+            if (r && slen && schars) {
+                NSString *str = [NSString stringWithCharacters:(const unichar *)schars(r) length:slen(r)];
+                oflog(@"SDKSTATE %s = %@ exc=%p", names[q], str ? str : @"(null)", e);
+            } else {
+                oflog(@"SDKSTATE %s raw=%p exc=%p", names[q], r, e);
+            }
+        }
+    });
+}
+
 static void *ServerThread(void *arg) {
-    oflog(@"BUILD_TAG v164 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
+    oflog(@"BUILD_TAG v165 %s %s", __DATE__, __TIME__); sleep(1); OF_StartEarlyDispatch(); StartServer(); return NULL; }
 
 __attribute__((constructor))
 static void ofhost_init(void) {
